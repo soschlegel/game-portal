@@ -13,7 +13,9 @@ GitHub Actions baut bei jedem Push auf `main` das Image `ghcr.io/soschlegel/game
 3. **Variablen eintragen:** mindestens `ADMIN_USER` und `ADMIN_PASSWORD`, alle weiteren stehen in `stack.env.example`.
 4. **Deploy the stack.** Im Log des Containers steht `Admin "…" angelegt` und je Spiel `neue Version …`.
 
-Aktualisieren: im Stack *Update the stack* mit *Re-pull image*.
+Von Hand aktualisieren: im Stack *Update the stack* mit *Re-pull image*.
+
+**Automatisch aktualisieren** (nur bei einem Stack aus dem Repository): Repository reference `refs/heads/deploy`, *GitOps updates* an, Mechanism *Polling*, Fetch interval `5m`, *Re-pull image* an, *Force redeployment* aus. Nicht `main` beobachten: dort erscheint ein Commit, bevor sein Image fertig ist, und Portainer würde noch das alte laden.
 
 Wer den Stack statt über den Web editor aus dem Repository anlegt, nimmt den Branch `deploy`. Das Repo ist privat, Portainer braucht dafür einen GitHub-Token.
 
@@ -41,7 +43,7 @@ In Portainer unter *Containers → games-portal-1 → Console* mit `/bin/sh` ver
 
 ## Neues Spiel aufnehmen
 
-In `games.json` einen Eintrag ergänzen und auf `main` pushen. Nach dem Build den Stack mit *Re-pull image* aktualisieren.
+In `games.json` einen Eintrag ergänzen und auf `main` pushen. Nach dem Build übernimmt Portainer den neuen Stand, von selbst oder über *Re-pull image*.
 
 | Feld | Bedeutung |
 | --- | --- |
