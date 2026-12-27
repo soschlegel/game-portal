@@ -143,6 +143,23 @@ test('Rolle ändern: nur Admins, nie die eigene, wirkt sofort', async () => {
   await role(rolf, ben.uid, 'user');
   assert.equal((await call('GET', '/api/manage/games', ben)).status, 403);
 });
+test('Konto löschen: nur Admins, nie das eigene, Stände und Anmeldungen weg', async () => {
+  await db.addUser('Weg', 'geheim-weg');
+  const rolf = await login('Rolf'), weg = await login('Weg'), ben = await login('Ben');
+  const del = (who, id) => call('DELETE', `/api/users/${id}`, who);
+  await call('PUT', P, { ...weg, body: { base: 0, data: { s1: 'x' } } });
+  assert.equal((await del(ben, weg.uid)).status, 403);
+  assert.equal((await del({}, weg.uid)).status, 401);
+  assert.equal((await del(rolf, rolf.uid)).status, 400);
+  assert.deepEqual((await del(rolf, weg.uid)).body, { name: 'Weg' });
+  assert.equal((await del(rolf, weg.uid)).status, 404);
+  assert.equal((await call('GET', P, weg)).status, 401);
+  assert.equal(db.history(weg.uid, 'spiel').length, 0);
+  // Die Nummer wird nicht neu vergeben, sonst gehörten die Stände auf dem alten Gerät dem nächsten Konto
+  await db.addUser('Weg', 'geheim-weg');
+  assert.ok(db.findUser('Weg').id > weg.uid);
+  db.removeUser('Weg');
+});
 test('Spiele über die Oberfläche: prüfen, eintragen, ändern, entfernen', async () => {
   // GitHub-Adressen landen im Test bei örtlichen Repos
   const hub = join(dir, 'hub'), neu = join(hub, 'wer', 'Neues-Spiel'), g2 = (...a) => execFileSync('git', ['-C', neu, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);

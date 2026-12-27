@@ -42,7 +42,7 @@ Startseite und Spiele werden beim ersten Öffnen mit Internet für offline gelad
 | --- | --- |
 | User | spielen, eigene Stände speichern und zurückholen |
 | Contributor | dasselbe, dazu Spiele eintragen, ändern und entfernen |
-| Admin | dasselbe, dazu Konten anlegen, Rollen ändern und Passwörter zurücksetzen |
+| Admin | dasselbe, dazu Konten anlegen und löschen, Rollen ändern und Passwörter zurücksetzen |
 
 Spieler können sich auf der Startseite unter *Anmelden → Konto erstellen* mit Name und Passwort selbst registrieren und sind danach sofort angemeldet. Solche Konten sind immer User und in der Benutzerliste als „selbst registriert“ gekennzeichnet. Je Internetanschluss sind 10 Versuche möglich, danach ist eine Stunde Pause. Insgesamt entstehen so höchstens 30 Konten in 24 Stunden.
 
@@ -51,6 +51,8 @@ Mit `REGISTRATION=off` in den Stack-Variablen verschwindet „Konto erstellen“
 **Contributor nur an Leute vergeben, denen du vertraust.** Der Code eines Spiels läuft unter derselben Adresse wie das Portal und könnte dort alles tun, was die Person darf, die es gerade spielt, bei einem Admin also auch Konten verwalten.
 
 Admins finden auf der Startseite oben den Knopf „Benutzer“. Die eigene Rolle kann nur ein anderer Admin ändern. Das Konto aus `ADMIN_USER` wird bei jedem Start wieder Admin. Nach dem Zurücksetzen muss sich die Person auf ihren Geräten neu anmelden, ihre Stände bleiben. Admins sehen im Portal keine fremden Spielstände.
+
+*Löschen* entfernt ein Konto samt allen Spielständen auf dem Server, zurück geht es nur über eine Datensicherung. Das eigene Konto kann nur ein anderer Admin löschen. Das Konto aus `ADMIN_USER` wird beim nächsten Start neu und leer angelegt, solange die Variablen gesetzt sind.
 
 ## Verwalten
 

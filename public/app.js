@@ -179,7 +179,16 @@ async function listUsers() {
       const f = $('#pass'); f.reset(); usersErr(); $('#secret').hidden = true;
       f.querySelector('h3').textContent = `Passwort für ${u.name}`;
       f.dataset.id = u.id; f.hidden = false; $('#add').hidden = true; f.password.focus();
-    } })))));
+    } }), ...(u.id === user.id ? [] : [el('button', { className: 'quiet danger', textContent: 'Löschen', ariaLabel: `Konto von ${u.name} löschen`, onclick: e => removeUser(u, e.target) })])))));
+}
+async function removeUser(u, b) {
+  if (!confirm(`Konto „${u.name}“ mit allen Spielständen auf dem Server löschen? Das lässt sich nicht rückgängig machen.`)) return;
+  usersErr(); closePass(); $('#secret').hidden = true; b.disabled = true;
+  try {
+    const r = await api('/users/' + u.id, { method: 'DELETE' });
+    $('#secret').textContent = `Konto „${r.name}“ ist gelöscht.`; $('#secret').hidden = false; $('#users').scrollTop = 0;
+    await listUsers();
+  } catch (x) { usersErr(x); b.disabled = false; }
 }
 function closePass() { $('#pass').hidden = true; $('#add').hidden = false; }
 async function openUsers() {

@@ -133,6 +133,13 @@ export function createPortal({ games: fixed, store, db, registration = true, bac
       if (!u || !await db.setPassword(id, password, id === user.id ? token : '')) throw new HttpError(404, 'Dieses Konto gibt es nicht mehr');
       return json(res, { name: u.name, password });
     }
+    const did = Number(/^\/api\/users\/(\d+)$/.exec(path)?.[1]);
+    if (did && req.method === 'DELETE') {
+      const u = db.getUser(did);
+      if (did === user.id) throw new HttpError(400, 'Das eigene Konto kann nur ein anderer Admin löschen.');
+      if (!u || !db.removeUser(u.name)) throw new HttpError(404, 'Dieses Konto gibt es nicht mehr');
+      return json(res, { name: u.name });
+    }
     const rid = Number(/^\/api\/users\/(\d+)\/role$/.exec(path)?.[1]);
     if (rid && req.method === 'POST') {
       const { role } = await body(req), u = db.getUser(rid);

@@ -104,7 +104,10 @@ export function openDb(dir) {
       name = checkName(name); checkPassword(password); checkRole(role);
       const pass = await hash(password);
       if (db.prepare('SELECT 1 FROM users WHERE name=?').get(name)) throw new InputError(`"${name}" gibt es schon.`);
-      db.prepare('INSERT INTO users(name,pass,created,role,self) VALUES(?,?,?,?,?)').run(name, pass, Date.now(), role, self ? 1 : 0);
+      // Nummern gelöschter Konten nie neu vergeben: auf Geräten liegen noch deren Stände unter dieser Nummer
+      const last = Number(db.prepare("SELECT value FROM info WHERE key='last_user'").get()?.value || 0);
+      const id = Math.max(last, db.prepare('SELECT max(id) AS n FROM users').get().n || 0) + 1;
+      db.prepare('INSERT INTO users(id,name,pass,created,role,self) VALUES(?,?,?,?,?,?)').run(id, name, pass, Date.now(), role, self ? 1 : 0);
       return name;
     },
     // Meldet alle Geräte dieser Person ab, außer dem, auf dem gerade geändert wird
@@ -128,7 +131,13 @@ export function openDb(dir) {
       if (u.role !== 'admin') { this.setRole(u.id, 'admin'); return 'zum Admin gemacht'; }
       return null;
     },
-    removeUser: name => db.prepare('DELETE FROM users WHERE name=?').run(name).changes > 0,
+    // Löscht auch Anmeldungen und Spielstände dieser Person
+    removeUser: name => tx(() => {
+      const u = db.prepare('SELECT id FROM users WHERE name=?').get(name);
+      if (!u) return false;
+      db.prepare("INSERT INTO info VALUES('last_user',?) ON CONFLICT(key) DO UPDATE SET value=max(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER))").run(String(u.id));
+      return db.prepare('DELETE FROM users WHERE id=?').run(u.id).changes > 0;
+    }),
     users: () => db.prepare('SELECT id,name,role,created,self FROM users ORDER BY name').all(),
     async checkLogin(name, password) {
       const u = db.prepare('SELECT * FROM users WHERE name=?').get(name);

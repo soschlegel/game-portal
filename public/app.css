@@ -51,11 +51,13 @@ label small{display:block;margin-top:4px;color:var(--soft);font-weight:400;font-
 #users li select{width:auto;margin:0;padding:9px 10px;font-size:16px;min-height:44px}
 #users li{flex-wrap:wrap}
 #users li>div:first-child{flex:1 1 130px}
-#users .acts{display:flex;gap:8px;align-items:center}
+#users .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .done,.hint{background:#0b1512;border:1px solid var(--accent);border-radius:12px;padding:12px 14px;color:var(--text)}
+.danger{color:var(--bad)}
 li .bad{color:var(--bad)}
 .row.first{justify-content:flex-start;margin:0 0 16px}
 .row .left{margin-right:auto}
 #cover-view{display:block;width:100%;max-width:240px;aspect-ratio:16/10;object-fit:cover;border-radius:10px;margin:-2px 0 14px}
 summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:15px}
 input:disabled{opacity:.6}
+@media(max-width:480px){#users .acts{gap:6px}#users .acts button{padding-inline:9px;font-size:15px}#users li select{padding-inline:6px 2px;font-size:15px}}
