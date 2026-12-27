@@ -23,6 +23,11 @@ button:disabled{opacity:.6;cursor:default}
 .card .state{color:var(--soft);font-size:15px;margin-top:auto}
 .row{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
 .card .play{flex:1}
+#install{max-width:980px;margin:20px auto 0;background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+#install p{margin:0;color:var(--soft)}
+#install h2{font-size:20px;margin-bottom:2px}
+ol{margin:12px 0 16px;padding-left:22px}
+ol li{display:list-item;border:0;padding:4px 0}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(420px,calc(100vw - 32px));max-height:calc(100dvh - 32px)}
 dialog::backdrop{background:#000a}
 dialog p{margin:0 0 14px;color:var(--soft)}

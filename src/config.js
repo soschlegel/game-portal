@@ -19,7 +19,7 @@ export function dropRoot() {
   process.setgroups([1000]); process.setgid(1000); process.setuid(1000);
 }
 
-const RESERVED = new Set(['api', 'covers', 'icons']);
+const RESERVED = new Set(['api', 'covers', 'icons', 'screenshots']);
 
 export function loadGames(file = process.env.GAMES_FILE || join(ROOT, 'games.json')) {
   const games = JSON.parse(readFileSync(file, 'utf8'));

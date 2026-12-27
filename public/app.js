@@ -5,7 +5,7 @@ const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; }
 const when = t => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 
-let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false, backupError = '';
+let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false, backupError = '', cached = null;
 
 async function api(path, opt = {}) {
   const r = await fetch('/api' + path, {
@@ -22,12 +22,14 @@ function localState(g) {
   const m = parse(store.get('portal_meta_' + g.id), null);
   return m && m.owner === (user ? user.id : null) ? m : null;
 }
+// Ohne Netz startet nur, was der Service Worker schon geholt hat (cached ist null, wenn das nicht prüfbar ist)
+const playable = g => g.ready && (online || !cached || cached.has(g.id));
 function stateText(g) {
   const m = localState(g), s = saves[g.id];
   if (!user) return m && m.chg ? 'Nur auf diesem Gerät gespeichert' : 'Noch nicht gespielt';
   if (m && m.played > m.synced) return online ? 'Letzte Änderungen noch nicht hochgeladen' : 'Wird hochgeladen, sobald du online bist';
   if (s) return `Gespeichert ${when(s.t)}`;
-  return online ? 'Noch nicht gespielt' : 'Offline spielbar';
+  return online ? 'Noch nicht gespielt' : playable(g) ? 'Offline spielbar' : 'Noch nicht für offline geladen';
 }
 function render() {
   $('#account').replaceChildren(...(user
@@ -39,8 +41,8 @@ function render() {
   $('#note').hidden = !note; $('#note').textContent = note;
   $('#games').replaceChildren(...games.map(g => {
     const row = el('div', { className: 'row' });
-    if (g.ready) row.append(el('a', { className: 'play', href: `/${g.id}/`, textContent: 'Spielen', ariaLabel: `${g.title} spielen` }));
-    else row.append(el('span', { className: 'state', textContent: 'Wird gerade geholt, bitte gleich neu laden.' }));
+    if (playable(g)) row.append(el('a', { className: 'play', href: `/${g.id}/`, textContent: 'Spielen', ariaLabel: `${g.title} spielen` }));
+    else if (!g.ready) row.append(el('span', { className: 'state', textContent: 'Wird gerade geholt, bitte gleich neu laden.' }));
     if (user && online && !expired && saves[g.id]) row.append(el('button', { className: 'quiet', textContent: 'Ältere Stände', onclick: () => openHistory(g) }));
     const art = el('div', { className: 'art' });
     if (g.cover) art.append(el('img', { src: g.cover, alt: '' }));
@@ -69,18 +71,35 @@ async function pushOpen() {
     try { await (navigator.locks ? navigator.locks.request('portal_' + g.id, job) : job()); } catch {}
   }
 }
+async function checkCached() {
+  try { cached = new Set((await Promise.all(games.map(async g => await caches.match(`/${g.id}/`) && g.id))).filter(Boolean)); } catch { cached = null; }
+}
+/* Als App bleibt die Seite oft tagelang offen. Gibt es auf dem Server einen neuen Stand, lädt sie sich einmal neu. */
+function updated(build) {
+  const mine = document.documentElement.dataset.build;
+  if (!build || !mine || build === mine || document.querySelector('dialog[open]')) return false;
+  try {
+    // Je Stand nur ein Versuch, sonst dreht sich die Seite bei schlechtem Netz im Kreis
+    if (sessionStorage.getItem('portal_build') === build) return false;
+    sessionStorage.setItem('portal_build', build);
+  } catch { return false; }
+  location.reload();
+  return true;
+}
 async function load() {
   try { games = await api('/games'); } catch { games = games.length ? games : []; }
   try {
     const info = await api('/me'), me = info.user;
     backupError = info.backupError || '';
     online = true;
+    if (updated(info.build)) return;
     // Eine abgelaufene Anmeldung ist kein Abmelden: der Stand auf dem Gerät bleibt dieser Person
     expired = !!user && !me;
     if (me) setUser(me);
     saves = me ? (await api('/saves')).saves : {};
     if (me) await pushOpen();
   } catch { online = false; }
+  await checkCached();
   render();
 }
 
@@ -159,9 +178,28 @@ for (const [id, send, text] of [
   } catch (x) { usersErr(x); }
   b.disabled = false;
 });
+/* ---------- Als App installieren ---------- */
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+let installEvent = null;
+addEventListener('beforeinstallprompt', e => { installEvent = e; $('#install').hidden = standalone; });
+addEventListener('appinstalled', () => { installEvent = null; $('#install').hidden = true; });
+if (ios && !standalone) $('#install').hidden = false;
+$('#install button').onclick = async () => {
+  if (installEvent) {
+    const e = installEvent;
+    installEvent = null; $('#install').hidden = true; // Jedes Angebot des Browsers gilt nur einmal
+    await e.prompt();
+    return;
+  }
+  // Auf iPhone und iPad hat die App einen eigenen Speicher, getrennt vom Browser
+  $('#ios-save').textContent = user ? 'Melde dich in der App noch einmal an, dann sind deine Stände dort.'
+    : 'Wichtig: Die App hat einen eigenen Speicher. Melde dich zuerst hier an und öffne deine Spiele einmal, damit die Stände hochgeladen werden. Danach meldest du dich auch in der App an.';
+  $('#ios').showModal();
+};
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 addEventListener('online', load);
-addEventListener('offline', () => { online = false; render(); });
+addEventListener('offline', async () => { online = false; await checkCached(); render(); });
 addEventListener('pageshow', e => { if (e.persisted) load(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !document.querySelector('dialog[open]')) load(); });
 

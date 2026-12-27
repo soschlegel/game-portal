@@ -24,6 +24,10 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
   const pub = join(ROOT, 'public');
   const pubFiles = new Set(readdirSync(pub, { recursive: true, withFileTypes: true })
     .filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(pub.length)));
+  // Kennung dieses Portal-Stands: offene Seiten und der Service Worker merken daran, dass es ein Update gibt
+  const hash = createHash('sha1').update(JSON.stringify(games));
+  for (const f of [...pubFiles].sort()) hash.update(f).update(readFileSync(join(pub, f)));
+  const build = hash.digest('hex').slice(0, 12);
   const cache = new Map(); // fertige Antworten, damit nicht jedes Mal neu gepackt wird
   const fails = new Map(); // Fehlversuche je Absender
 
@@ -49,10 +53,20 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
     res.end(req.method === 'HEAD' ? undefined : out);
   }
 
+  function pubFile(p) {
+    const raw = readFileSync(join(pub, p));
+    if (p === '/index.html') return Buffer.from(raw.toString().replace('<html ', `<html data-build="${build}" `));
+    // Der Browser richtet einen Service Worker nur neu ein, wenn sich dessen Datei ändert
+    if (p === '/sw.js') return Buffer.from(`/* Stand ${build} */\n${raw}`);
+    if (p === '/manifest.webmanifest') return Buffer.from(JSON.stringify({ ...JSON.parse(raw), shortcuts: games.map(g => ({
+      name: g.title, url: `/${g.id}/`, ...(g.icon && { icons: [{ src: g.icon, sizes: '192x192', type: 'image/png' }] }) })) }));
+    return raw;
+  }
   function gamePage(g, file) {
     const cfg = JSON.stringify({ id: g.id, title: g.title, saveKeys: g.saveKeys, lockKeys: g.lockKeys }).replace(/</g, '\\u003c');
     // Direkt eingebettet: das Script muss fertig sein, bevor das Spiel seinen Stand liest
-    const tag = `<script>window.__PORTAL_GAME=${cfg};\n${readFileSync(join(pub, 'sync.js'), 'utf8')}</script>`;
+    // Das Manifest steht vor einem eigenen des Spiels: auch von hier aus wird das ganze Portal installiert
+    const tag = `<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><script>window.__PORTAL_GAME=${cfg};\n${readFileSync(join(pub, 'sync.js'), 'utf8')}</script>`;
     const html = readFileSync(file, 'utf8');
     const at = /<head(\s[^>]*)?>/i.exec(html);
     if (at) return Buffer.from(html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length));
@@ -128,7 +142,7 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
     const s = token ? db.session(token) : null;
     if (s?.renew) setCookie(res, token, SESSION_MS);
     const user = s && { id: s.id, name: s.name, role: s.role };
-    if (path === '/api/me' && m === 'GET') return json(res, { user, ...(user?.role === 'admin' && backupError() && { backupError: backupError() }) });
+    if (path === '/api/me' && m === 'GET') return json(res, { user, build, ...(user?.role === 'admin' && backupError() && { backupError: backupError() }) });
     if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
 
     if (path === '/api/users' || path.startsWith('/api/users/')) return users(req, res, path, user, token);
@@ -181,7 +195,7 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
       if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Nicht erlaubt');
 
       const p = path === '/' ? '/index.html' : path;
-      if (pubFiles.has(p)) return sendFile(req, res, p, TYPES[extname(p)] || 'application/octet-stream', () => readFileSync(join(pub, p)));
+      if (pubFiles.has(p)) return sendFile(req, res, p, TYPES[extname(p)] || 'application/octet-stream', () => pubFile(p));
 
       const [, id, rest] = /^\/([^/]+)(?:\/(.*))?$/s.exec(path) || [];
       const g = byId.get(id);

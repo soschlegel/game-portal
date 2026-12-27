@@ -7,7 +7,9 @@
 <title>Unsere Spiele</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png">
-<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Spiele">
+<meta name="description" content="Unsere Browser-Spiele, auch offline und mit Speicherständen auf jedem Gerät.">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -17,6 +19,10 @@
 </header>
 <p id="note" role="status" hidden></p>
 <main id="games" aria-live="polite"></main>
+<section id="install" aria-labelledby="install-t" hidden>
+  <div><h2 id="install-t">Als App installieren</h2><p>Eigenes Symbol, ganzer Bildschirm und Start ohne Internet.</p></div>
+  <button type="button" class="main">Installieren</button>
+</section>
 
 <dialog id="login" aria-labelledby="login-t">
   <form method="post">
@@ -54,6 +60,16 @@
   </form>
   <p class="err" role="alert" hidden></p>
   <div class="row"><button type="button" class="quiet" data-close>Schließen</button></div>
+</dialog>
+<dialog id="ios" aria-labelledby="ios-t">
+  <h2 id="ios-t">Auf iPhone und iPad installieren</h2>
+  <ol>
+    <li>Tippe im Browser auf „Teilen“. Fehlt das Symbol, steckt es hinter den drei Punkten.</li>
+    <li>Wähle „Zum Home-Bildschirm“. Steht dort „Als Web-App öffnen“, lass es eingeschaltet.</li>
+    <li>Tippe auf „Hinzufügen“ und starte die Spiele über das neue Symbol.</li>
+  </ol>
+  <p id="ios-save"></p>
+  <div class="row"><button type="button" class="main" data-close>Verstanden</button></div>
 </dialog>
 <noscript>Diese Seite braucht JavaScript.</noscript>
 <script src="/app.js"></script>

@@ -26,6 +26,14 @@ Danach den Reverse Proxy für `games.sschlegel.eu` auf den Port 8095 zeigen lass
 - **`X-Forwarded-For`** muss der Proxy setzen, bei nginx `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Danach richtet sich die Bremse bei falschen Passwörtern.
 - **Kein zusätzlicher Login davor** (Authelia, Basic Auth): das stört Offline-Start und Abgleich.
 
+## Als App installieren
+
+- **Android, Chrome und Edge:** auf der Startseite unten *Installieren*. Langes Drücken auf das Symbol (am PC Rechtsklick) startet ein Spiel direkt.
+- **iPhone und iPad:** *Teilen → Zum Home-Bildschirm*, die Startseite zeigt die Schritte. Die App hat dort einen eigenen Speicher, getrennt von Safari. Vorher im Browser anmelden und die Spiele einmal öffnen, danach in der App anmelden, dann sind die Stände da.
+- **Mac mit Safari:** *Ablage → Zum Dock hinzufügen*.
+
+Startseite und Spiele werden beim ersten Öffnen mit Internet für offline geladen. Ein neuer Stand des Portals kommt von selbst an, auch wenn die App offen bleibt. Laufende Spiele lädt er nicht neu.
+
 ## Rollen
 
 | Rolle | Darf |
@@ -50,6 +58,7 @@ In `games.json` einen Eintrag ergänzen und auf `main` pushen. Nach dem Build de
 | `saveKeys` | localStorage-Schlüssel mit dem Spielstand, der wichtigste zuerst |
 | `lockKeys` | Schlüssel einer Tab-Sperre, falls vorhanden |
 | `cover` | Bild aus `public/covers/` |
+| `icon` | quadratisches PNG, 192 × 192, aus `public/icons/` für den Kurzbefehl am App-Symbol (freiwillig) |
 
 Das Spiel muss mit `localStorage.setItem()` speichern (nicht `localStorage.name = …`) und eigene, eindeutige Schlüssel benutzen. Seine Startdatei muss mit `</html>` enden, sonst gilt der Upload als unvollständig und die alte Version bleibt aktiv.
 
