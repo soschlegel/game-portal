@@ -25,7 +25,7 @@ Danach den Reverse Proxy für `games.sschlegel.eu` auf den Port 8095 zeigen lass
 
 - **HTTPS ist Pflicht.** Ohne HTTPS gibt es weder Anmeldung (Secure-Cookie) noch Offline-Modus.
 - **Uploadgröße:** mindestens 8 MB erlauben, bei nginx `client_max_body_size 8m;`.
-- **`X-Forwarded-For`** muss der Proxy setzen, bei nginx `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Danach richtet sich die Bremse bei falschen Passwörtern.
+- **`X-Forwarded-For`** muss der Proxy setzen, bei nginx `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Danach richtet sich die Bremse bei falschen Passwörtern und beim Registrieren.
 - **Kein zusätzlicher Login davor** (Authelia, Basic Auth): das stört Offline-Start und Abgleich.
 
 ## Als App installieren
@@ -42,6 +42,10 @@ Startseite und Spiele werden beim ersten Öffnen mit Internet für offline gelad
 | --- | --- |
 | User | spielen, eigene Stände speichern und zurückholen |
 | Admin | dasselbe, dazu Konten anlegen und Passwörter zurücksetzen |
+
+Spieler können sich auf der Startseite unter *Anmelden → Konto erstellen* mit Name und Passwort selbst registrieren und sind danach sofort angemeldet. Solche Konten sind immer User und in der Benutzerliste als „selbst registriert“ gekennzeichnet. Je Internetanschluss sind 10 Versuche möglich, danach ist eine Stunde Pause. Insgesamt entstehen so höchstens 30 Konten in 24 Stunden.
+
+Mit `REGISTRATION=off` in den Stack-Variablen verschwindet „Konto erstellen“, dann legt nur noch ein Admin Konten an. Steht in `ADMIN_USER` ein Name, den jemand selbst registriert hat, wird das Konto aus Sicherheitsgründen nicht zum Admin. Das geht dann nur mit `node src/cli.js user role`.
 
 Admins finden auf der Startseite oben den Knopf „Benutzer“. Nach dem Zurücksetzen muss sich die Person auf ihren Geräten neu anmelden, ihre Stände bleiben. Admins sehen im Portal keine fremden Spielstände.
 

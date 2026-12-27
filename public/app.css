@@ -9,6 +9,8 @@ h2{font:600 24px/1.2 Georgia,"Times New Roman",serif;margin:0 0 6px}
 #account{display:flex;align-items:center;gap:10px;color:var(--soft)}
 button,.play{font:600 16px/1.2 system-ui,sans-serif;min-height:44px;padding:10px 18px;border-radius:12px;border:1px solid transparent;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .main,.play{background:var(--accent);color:var(--on-accent)}
+.link{background:none;border:0;padding:10px 4px;color:var(--accent);text-decoration:underline}
+dialog .switch{margin:12px 0 0;text-align:center}
 .quiet{background:transparent;color:var(--text);border-color:var(--line)}
 .main:hover,.play:hover{background:#f2d389}.quiet:hover{background:#ffffff12}
 button:disabled{opacity:.6;cursor:default}

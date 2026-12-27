@@ -6,6 +6,7 @@ export const DATA = process.env.DATA_DIR || join(ROOT, 'data');
 export const BACKUPS = process.env.BACKUP_DIR || join(DATA, 'backups');
 export const BACKUP_DAYS = Number(process.env.BACKUP_KEEP_DAYS || 14);
 export const PORT = Number(process.env.PORT || 8080);
+export const REGISTRATION = !/^(off|false|0|no|nein|aus)$/i.test((process.env.REGISTRATION || '').trim());
 export const PULL_MINUTES = Number(process.env.PULL_MINUTES || 5);
 
 /* Der Container startet als root, weil Docker den Sicherungsordner auf dem Host als root anlegt.

@@ -50,7 +50,7 @@ export function openDb(dir) {
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users(
       id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, pass TEXT NOT NULL, created INTEGER NOT NULL,
-      role TEXT NOT NULL DEFAULT 'user');
+      role TEXT NOT NULL DEFAULT 'user', self INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS sessions(
       token TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, seen INTEGER NOT NULL);
     -- rev ist die fortlaufende Nummer; NULL = bei einem Konflikt verworfener Stand, nur zum Zurückholen
@@ -59,9 +59,10 @@ export function openDb(dir) {
       game TEXT NOT NULL, rev INTEGER, data TEXT NOT NULL, device TEXT NOT NULL, t INTEGER NOT NULL, token TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS saves_rev ON saves(user, game, rev);
   `);
-  // Datenbanken aus der Zeit vor den Rollen
-  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'role'))
-    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  // Datenbanken aus der Zeit vor den Rollen und vor der Selbstregistrierung (self = selbst registriert)
+  const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
+  if (!cols.includes('role')) db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  if (!cols.includes('self')) db.exec('ALTER TABLE users ADD COLUMN self INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE TABLE IF NOT EXISTS info(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
   db.prepare("INSERT OR IGNORE INTO info VALUES('epoch',?)").run(randomBytes(6).toString('hex'));
   const epoch = db.prepare("SELECT value FROM info WHERE key='epoch'").get().value;
@@ -95,11 +96,11 @@ export function openDb(dir) {
   return {
     raw: db,
     epoch,
-    async addUser(name, password, role = 'user') {
+    async addUser(name, password, role = 'user', self = false) {
       name = checkName(name); checkPassword(password); checkRole(role);
       const pass = await hash(password);
       if (db.prepare('SELECT 1 FROM users WHERE name=?').get(name)) throw new InputError(`"${name}" gibt es schon.`);
-      db.prepare('INSERT INTO users(name,pass,created,role) VALUES(?,?,?,?)').run(name, pass, Date.now(), role);
+      db.prepare('INSERT INTO users(name,pass,created,role,self) VALUES(?,?,?,?,?)').run(name, pass, Date.now(), role, self ? 1 : 0);
       return name;
     },
     // Meldet alle Geräte dieser Person ab, außer dem, auf dem gerade geändert wird
@@ -111,17 +112,20 @@ export function openDb(dir) {
       return true;
     },
     setRole(id, role) { checkRole(role); return db.prepare('UPDATE users SET role=? WHERE id=?').run(role, id).changes > 0; },
-    findUser: name => db.prepare('SELECT id,name,role FROM users WHERE name=?').get(String(name).trim()) || null,
+    registeredSince: t => db.prepare('SELECT count(*) AS n FROM users WHERE self=1 AND created>?').get(t).n,
+    findUser: name => db.prepare('SELECT id,name,role,self FROM users WHERE name=?').get(String(name).trim()) || null,
     getUser: id => db.prepare('SELECT id,name,role FROM users WHERE id=?').get(id) || null,
     // Admin aus den Docker-Einstellungen. Ein vorhandenes Passwort bleibt, damit ein Neustart keine Änderung zurückdreht.
     async ensureAdmin(name, password) {
       const u = this.findUser(name);
       if (!u) { await this.addUser(name, password, 'admin'); return 'angelegt'; }
+      // Den Namen kann sich auch ein Fremder registriert haben, er würde sonst beim nächsten Start Admin
+      if (u.role !== 'admin' && u.self) throw new InputError(`"${u.name}" hat sich selbst registriert. Anderen Namen wählen oder die Rolle mit "node src/cli.js user role" vergeben.`);
       if (u.role !== 'admin') { this.setRole(u.id, 'admin'); return 'zum Admin gemacht'; }
       return null;
     },
     removeUser: name => db.prepare('DELETE FROM users WHERE name=?').run(name).changes > 0,
-    users: () => db.prepare('SELECT id,name,role,created FROM users ORDER BY name').all(),
+    users: () => db.prepare('SELECT id,name,role,created,self FROM users ORDER BY name').all(),
     async checkLogin(name, password) {
       const u = db.prepare('SELECT * FROM users WHERE name=?').get(name);
       // Auch ohne Treffer rechnen, damit die Antwortzeit keine Namen verrät
