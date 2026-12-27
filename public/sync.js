@@ -112,6 +112,11 @@
       if (m.owner !== u.id || frozen) return;
       // Letzter Upload kam an, nur die Antwort nicht (Seite geschlossen, Netz weg)
       if (m.sent && s.token === m.sent.token && s.rev !== m.rev) setMeta(m = { ...m, rev: s.rev, synced: m.sent.chg, sent: null });
+      // Auf dem Server wurde eine Sicherung eingespielt. Dieses Gerät kann weiter sein, also nie still überschreiben.
+      if (s.rev > 0 && m.rev > 0 && m.epoch && m.epoch !== s.epoch) {
+        return JSON.stringify(read()) === JSON.stringify(s.data) ? take(s) : conflict(s, u, true);
+      }
+      if (m.epoch !== s.epoch) setMeta(m = { ...m, epoch: s.epoch });
       if (s.rev !== m.rev) {
         if (s.rev > 0 && open(m)) return conflict(s, u);
         if (s.rev > 0) return take(s);
@@ -121,7 +126,7 @@
     }
     if (!await push(u)) {
       const { body: s } = await api('GET', '', null, u.id);
-      return conflict(s, u);
+      return conflict(s, u, !!meta().epoch && meta().epoch !== s.epoch);
     }
   }
   /* Bis zum fetch läuft hier alles ohne Warten, damit es auch beim Schließen der Seite noch losgeht */
@@ -131,10 +136,10 @@
     status('busy');
     const token = newToken();
     setMeta({ ...m, sent: { token, chg: m.chg } });
-    const r = await api('PUT', '', { base: m.rev, data, device, token }, u.id, leaving);
+    const r = await api('PUT', '', { base: m.rev, epoch: m.epoch, data, device, token }, u.id, leaving);
     if (r.status === 409) return false;
     const n = meta();
-    if (n.owner === u.id) setMeta({ ...n, rev: r.body.rev, synced: m.chg, sent: null });
+    if (n.owner === u.id) setMeta({ ...n, epoch: r.body.epoch, rev: r.body.rev, synced: m.chg, sent: null });
     // Was während des Hochladens gespielt wurde, kommt beim nächsten Mal mit
     status(open(meta()) ? 'busy' : 'ok');
     return true;
@@ -146,10 +151,10 @@
     busy = push(u, true).then(ok => { if (!ok) schedule(1000); }, () => schedule(15000)).finally(() => { busy = null; });
   }
   function take(s) {
-    if (JSON.stringify(read()) === JSON.stringify(s.data)) { const m = meta(); setMeta({ ...m, rev: s.rev, synced: m.chg }); return status('ok'); }
+    if (JSON.stringify(read()) === JSON.stringify(s.data)) { const m = meta(); setMeta({ ...m, epoch: s.epoch, rev: s.rev, synced: m.chg, sent: null }); return status('ok'); }
     frozen = true;
     write(s.data);
-    setMeta({ ...fresh(meta().owner), rev: s.rev });
+    setMeta({ ...fresh(meta().owner), epoch: s.epoch, rev: s.rev });
     reload();
   }
 
@@ -201,7 +206,7 @@
   }
   const when = t => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-  function conflict(s, u) {
+  function conflict(s, u, restored) {
     if (dialog || !ui()) return;
     dialog = true;
     const back = el('div', 'back'), box = el('div', 'box');
@@ -219,9 +224,9 @@
     };
     const close = () => { back.remove(); dialog = false; };
     here.onclick = act(async () => {
-      const m = meta(), r = await api('PUT', '', { base: s.rev, data: read(), device, token: newToken() }, u.id);
+      const m = meta(), r = await api('PUT', '', { base: s.rev, epoch: s.epoch, data: read(), device, token: newToken() }, u.id);
       if (r.status === 409) { const { body } = await api('GET', '', null, u.id); close(); return conflict(body, u); }
-      setMeta({ ...meta(), rev: r.body.rev, synced: m.chg, sent: null });
+      setMeta({ ...meta(), epoch: r.body.epoch, rev: r.body.rev, synced: m.chg, sent: null });
       close(); status('ok');
     });
     there.onclick = act(async () => {
@@ -231,7 +236,7 @@
       take(s);
     });
     box.append(el('h2', '', 'Welcher Spielstand soll weitergehen?'),
-      el('p', '', `${G.title} wurde auf zwei Geräten gespielt. Der andere Stand bleibt auf der Startseite unter „Ältere Stände“ erhalten.`), here, there, err);
+      el('p', '', `${restored ? 'Auf dem Server wurde eine Sicherung eingespielt.' : `${G.title} wurde auf zwei Geräten gespielt.`} Der andere Stand bleibt auf der Startseite unter „Ältere Stände“ erhalten.`), here, there, err);
     back.append(box); root.append(back); here.focus();
   }
 

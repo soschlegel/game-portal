@@ -7,10 +7,14 @@ services:
       TZ: Europe/Berlin
       ADMIN_USER: ${ADMIN_USER:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      BACKUP_DIR: /backups
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       PULL_MINUTES: ${PULL_MINUTES:-5}
     ports:
       - "${PORTAL_PORT:-127.0.0.1:8095}:8080"
     volumes:
       - data:/data
+      # Tägliche Sicherung, Ordner auf dem Host
+      - ${BACKUP_PATH:-/opt/game-portal/backups}:/backups
 volumes:
   data:

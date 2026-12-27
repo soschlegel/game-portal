@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -8,6 +8,38 @@ const scryptAsync = promisify(scrypt);
 const sha = t => createHash('sha256').update(t).digest('hex');
 const HOUR = 3600e3, DAY = 24 * HOUR;
 export const SESSION_MS = 365 * DAY;
+
+/* Liegt im Sicherungsordner eine restore.db, wird sie beim Start eingespielt. Der bisherige Stand
+   kommt vorher als eigene Datei in den Ordner. Gibt eine Meldung zurück oder null. */
+export function restoreBackup(dir, backups) {
+  const src = join(backups, 'restore.db');
+  if (!existsSync(src)) return null;
+  const stamp = new Date().toISOString().slice(0, 19).replace(/:/g, '-'), cur = join(dir, 'portal.db'), tmp = cur + '.neu';
+  mkdirSync(dir, { recursive: true });
+  try {
+    copyFileSync(src, tmp);
+    const t = new DatabaseSync(tmp);
+    try {
+      if (t.prepare('PRAGMA integrity_check').get().integrity_check !== 'ok') throw new Error('Datei ist beschädigt');
+      t.prepare('SELECT count(*) FROM users').get(); t.prepare('SELECT count(*) FROM saves').get();
+      // Neue Kennung: daran merken die Geräte, dass der Server zurückgesetzt wurde
+      t.exec('CREATE TABLE IF NOT EXISTS info(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      t.prepare("INSERT OR REPLACE INTO info VALUES('epoch',?)").run(randomBytes(6).toString('hex'));
+    } finally { t.close(); }
+    if (existsSync(cur)) {
+      const old = new DatabaseSync(cur);
+      try { old.prepare('VACUUM INTO ?').run(join(backups, `vor-restore-${stamp}.db`)); } finally { old.close(); }
+    }
+    // Zuerst umbenennen: klappt das nicht, würde sonst jeder Neustart erneut zurücksetzen
+    renameSync(src, join(backups, `eingespielt-${stamp}.db`));
+    for (const x of ['-wal', '-shm']) rmSync(cur + x, { force: true });
+    renameSync(tmp, cur);
+    return 'Sicherung restore.db eingespielt';
+  } catch (e) {
+    for (const x of ['', '-wal', '-shm', '-journal']) rmSync(tmp + x, { force: true });
+    throw new Error(`restore.db nicht eingespielt, alles bleibt wie es war: ${e.message}`);
+  }
+}
 
 export function openDb(dir) {
   mkdirSync(dir, { recursive: true });
@@ -30,6 +62,9 @@ export function openDb(dir) {
   // Datenbanken aus der Zeit vor den Rollen
   if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'role'))
     db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  db.exec('CREATE TABLE IF NOT EXISTS info(key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  db.prepare("INSERT OR IGNORE INTO info VALUES('epoch',?)").run(randomBytes(6).toString('hex'));
+  const epoch = db.prepare("SELECT value FROM info WHERE key='epoch'").get().value;
   const q = {
     head: db.prepare('SELECT * FROM saves WHERE user=? AND game=? AND rev IS NOT NULL ORDER BY rev DESC LIMIT 1'),
     add: db.prepare('INSERT INTO saves(user,game,rev,data,device,t,token) VALUES(?,?,?,?,?,?,?)'),
@@ -59,6 +94,7 @@ export function openDb(dir) {
 
   return {
     raw: db,
+    epoch,
     async addUser(name, password, role = 'user') {
       name = checkName(name); checkPassword(password); checkRole(role);
       const pass = await hash(password);
@@ -129,12 +165,13 @@ export function openDb(dir) {
       prune(user, game, now);
       return { rev };
     }),
-    backup(keep = 14) {
-      const out = join(dir, 'backups');
+    // Erst fertig schreiben, dann umbenennen: eine abgebrochene Sicherung ersetzt nie eine gute
+    backup(out = join(dir, 'backups'), keep = 14) {
       mkdirSync(out, { recursive: true });
-      const file = join(out, `portal-${new Date().toISOString().slice(0, 10)}.db`);
-      rmSync(file, { force: true });
-      db.prepare('VACUUM INTO ?').run(file);
+      const file = join(out, `portal-${new Date().toISOString().slice(0, 10)}.db`), tmp = join(out, `portal-${process.pid}.tmp`);
+      rmSync(tmp, { force: true });
+      db.prepare('VACUUM INTO ?').run(tmp);
+      renameSync(tmp, file);
       const old = readdirSync(out).filter(f => /^portal-.*\.db$/.test(f)).sort().slice(0, -keep);
       for (const f of old) rmSync(join(out, f));
       return file;

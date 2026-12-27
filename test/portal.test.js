@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDb } from '../src/db.js';
+import { openDb, restoreBackup } from '../src/db.js';
 import { GameStore } from '../src/games.js';
 import { createPortal } from '../src/server.js';
 
@@ -132,7 +132,29 @@ test('Verlauf wird ausgedünnt, der aktuelle Stand bleibt', () => {
   assert.equal(h[0].rev, 2000);
   assert.ok(h.length > 40 && h.length < 80, String(h.length));
 });
-test('Sicherung enthält die Stände', () => {
-  const f = db.backup(); assert.match(f, /portal-\d{4}/);
-  const f2 = db.backup(); assert.equal(f, f2);
+test('Sichern und Wiederherstellen', async () => {
+  const d = join(dir, 'r'), out = join(dir, 'host'), restore = join(out, 'restore.db');
+  let x = openDb(d); const epoch = x.epoch;
+  await x.addUser('Anna', 'geheim-anna'); x.push(1, 'spiel', 0, 'alt', 'D');
+  for (let i = 1; i < 20; i++) writeFileSync(join(mkdirSync(out, { recursive: true }) || out, `portal-2020-01-${String(i).padStart(2, '0')}.db`), '');
+  const f = x.backup(out, 14);
+  assert.equal(readdirSync(out).length, 14);
+  x.push(1, 'spiel', 1, 'neu', 'D'); x.close();
+
+  assert.equal(restoreBackup(d, out), null);
+  writeFileSync(restore, 'kaputt');
+  assert.throws(() => restoreBackup(d, out), /bleibt wie es war/);
+  x = openDb(d); assert.equal(x.head(1, 'spiel').data, 'neu'); assert.equal(x.epoch, epoch); x.close();
+
+  copyFileSync(f, restore);
+  assert.match(restoreBackup(d, out), /eingespielt/);
+  assert.equal(existsSync(restore), false);
+  x = openDb(d); assert.equal(x.head(1, 'spiel').data, 'alt'); assert.notEqual(x.epoch, epoch);
+  assert.ok(await x.checkLogin('Anna', 'geheim-anna')); x.close();
+  assert.ok(readdirSync(out).some(n => n.startsWith('vor-restore-')));
+});
+test('nach dem Einspielen einer Sicherung wird nichts still überschrieben', async () => {
+  const b = await login('Ben'), rev = (await call('GET', P, b)).body.rev;
+  assert.equal((await call('PUT', P, { ...b, body: { base: rev, epoch: 'alt', data: { s1: 'x' } } })).status, 409);
+  assert.equal((await call('PUT', P, { ...b, body: { base: rev, epoch: db.epoch, data: { s1: 'x' } } })).status, 200);
 });

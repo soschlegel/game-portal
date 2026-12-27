@@ -57,7 +57,20 @@ Das Spiel muss mit `localStorage.setItem()` speichern (nicht `localStorage.name 
 
 - Jeder Stand hat auf dem Server eine fortlaufende Nummer. Baut ein Gerät auf einem älteren auf, fragt das Spiel, welcher weitergehen soll.
 - Aufgehoben werden die letzten 20 Stände, dazu einer je Stunde für einen Tag und einer je Tag für 30 Tage.
-- Die Datenbank liegt im Volume `games_data` unter `/data/portal.db`. Täglich entsteht eine Kopie in `/data/backups/`, 14 bleiben. Diese Kopien liegen auf derselben Platte, also in die Server-Sicherung aufnehmen.
+- Die Datenbank liegt im Volume `games_data` unter `/data/portal.db`.
+
+## Datensicherung
+
+Beim Start und danach täglich schreibt das Portal eine vollständige Kopie der Datenbank (Konten, Passwort-Hashes, alle Spielstände) als `portal-JJJJ-MM-TT.db` in den Ordner `BACKUP_PATH` auf dem Host, Standard `/opt/game-portal/backups`. 14 Tagessicherungen bleiben (`BACKUP_KEEP_DAYS`). Schlägt eine Sicherung fehl, sehen Admins das auf der Startseite.
+
+Der Ordner liegt auf demselben Server. Gegen einen Plattenausfall hilft er nur, wenn er auch in der Sicherung des Servers steckt oder auf ein anderes Gerät kopiert wird.
+
+Wiederherstellen, auch auf einem neuen Server:
+
+1. Die gewünschte Datei im Ordner kopieren und die Kopie `restore.db` nennen.
+2. Den Container neu starten. Im Log steht `Sicherung restore.db eingespielt`.
+
+Der Stand davor liegt danach als `vor-restore-….db` im selben Ordner. Ist die Datei beschädigt, bleibt alles unverändert. Geräte, die andere Spielstände haben als die Sicherung, fragen beim nächsten Öffnen, welcher weitergehen soll.
 
 ## Tests
 

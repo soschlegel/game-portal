@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { DATA, PORT, PULL_MINUTES, ROOT, loadGames } from './config.js';
-import { InputError, SESSION_MS, newPassword, openDb } from './db.js';
+import { BACKUPS, BACKUP_DAYS, DATA, PORT, PULL_MINUTES, ROOT, dropRoot, loadGames } from './config.js';
+import { InputError, SESSION_MS, newPassword, openDb, restoreBackup } from './db.js';
 import { GameStore } from './games.js';
 
 const COOKIE = 'games_session';
@@ -19,7 +19,7 @@ const TYPES = {
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-export function createPortal({ games, store, db }) {
+export function createPortal({ games, store, db, backupError = () => '' }) {
   const byId = new Map(games.map(g => [g.id, g]));
   const pub = join(ROOT, 'public');
   const pubFiles = new Set(readdirSync(pub, { recursive: true, withFileTypes: true })
@@ -128,7 +128,7 @@ export function createPortal({ games, store, db }) {
     const s = token ? db.session(token) : null;
     if (s?.renew) setCookie(res, token, SESSION_MS);
     const user = s && { id: s.id, name: s.name, role: s.role };
-    if (path === '/api/me' && m === 'GET') return json(res, { user });
+    if (path === '/api/me' && m === 'GET') return json(res, { user, ...(user?.role === 'admin' && backupError() && { backupError: backupError() }) });
     if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
 
     if (path === '/api/users' || path.startsWith('/api/users/')) return users(req, res, path, user, token);
@@ -146,12 +146,14 @@ export function createPortal({ games, store, db }) {
     if (Number(req.headers['x-portal-user']) !== user.id) throw new HttpError(403, 'Anderer Nutzer angemeldet');
     if (!sub && m === 'GET') {
       const h = db.head(user.id, id);
-      return json(res, h ? { rev: h.rev, t: h.t, device: h.device, token: h.token, data: JSON.parse(h.data) } : { rev: 0 });
+      return json(res, h ? { epoch: db.epoch, rev: h.rev, t: h.t, device: h.device, token: h.token, data: JSON.parse(h.data) } : { epoch: db.epoch, rev: 0 });
     }
     if (!sub && m === 'PUT') {
       const b = await body(req);
+      // Seit dem letzten Abgleich wurde eine Sicherung eingespielt: die Nummern sind nicht mehr vergleichbar
+      if (b.epoch && b.epoch !== db.epoch) return json(res, { conflict: true }, 409);
       const r = db.push(user.id, id, b.base, cleanData(g, b.data), cleanDevice(b.device), String(b.token || '').slice(0, 40));
-      return json(res, r, r.conflict ? 409 : 200);
+      return json(res, { ...r, epoch: db.epoch }, r.conflict ? 409 : 200);
     }
     if (sub === 'history' && m === 'GET') return json(res, db.history(user.id, id));
     if (sub === 'archive' && m === 'POST') {
@@ -203,6 +205,8 @@ export function createPortal({ games, store, db }) {
 }
 
 if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
+  dropRoot();
+  try { const r = restoreBackup(DATA, BACKUPS); if (r) console.log(r); } catch (e) { console.error(e.message); }
   const games = loadGames(), store = new GameStore(games, DATA), db = openDb(DATA);
   const { ADMIN_USER, ADMIN_PASSWORD } = process.env;
   if (ADMIN_USER) {
@@ -210,10 +214,14 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
     catch (e) { console.error(`Admin aus ADMIN_USER/ADMIN_PASSWORD nicht angelegt: ${e.message}`); }
   }
   if (!db.users().some(u => u.role === 'admin')) console.warn('Es gibt noch keinen Admin. ADMIN_USER und ADMIN_PASSWORD setzen und neu starten.');
-  const server = createPortal({ games, store, db }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
+  let backupError = '';
+  const server = createPortal({ games, store, db, backupError: () => backupError }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
   const pull = () => store.pullAll().finally(() => setTimeout(pull, PULL_MINUTES * 60e3).unref());
   pull();
-  const backup = () => { try { db.backup(); } catch (e) { console.error('Sicherung fehlgeschlagen:', e.message); } };
+  const backup = () => { 
+    try { console.log(`Gesichert: ${db.backup(BACKUPS, BACKUP_DAYS)}`); backupError = ''; }
+    catch (e) { backupError = e.message; console.error(`Sicherung nach ${BACKUPS} fehlgeschlagen: ${e.message}`); }
+  };
   backup();
   setInterval(backup, 24 * 3600e3).unref();
   for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { server.close(() => { db.close(); process.exit(0); }); server.closeAllConnections(); });

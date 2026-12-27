@@ -5,7 +5,7 @@ const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; }
 const when = t => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 
-let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false;
+let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false, backupError = '';
 
 async function api(path, opt = {}) {
   const r = await fetch('/api' + path, {
@@ -34,7 +34,8 @@ function render() {
     ? [el('span', { textContent: user.name }), ...(expired ? [el('button', { className: 'main', textContent: 'Neu anmelden', onclick: openLogin })] : [...(user.role === 'admin' && online ? [el('button', { className: 'quiet', textContent: 'Benutzer', onclick: openUsers })] : []), el('button', { className: 'quiet', textContent: 'Abmelden', onclick: logout })])]
     : [el('button', { className: 'main', textContent: 'Anmelden', onclick: openLogin })]));
   const note = !online ? 'Du bist offline. Spielen geht trotzdem, gespeichert wird später.'
-    : expired ? 'Deine Anmeldung ist abgelaufen. Melde dich neu an, damit deine Stände wieder hochgeladen werden.' : '';
+    : expired ? 'Deine Anmeldung ist abgelaufen. Melde dich neu an, damit deine Stände wieder hochgeladen werden.'
+    : backupError ? `Die Datensicherung schlägt fehl: ${backupError}` : '';
   $('#note').hidden = !note; $('#note').textContent = note;
   $('#games').replaceChildren(...games.map(g => {
     const row = el('div', { className: 'row' });
@@ -60,9 +61,9 @@ async function pushOpen() {
       if (m.sent && s && s.token === m.sent.token) { m.rev = s.rev; m.synced = m.sent.chg; }
       if (m.played <= m.synced) { delete m.sent; store.set(key, JSON.stringify(m)); return; }
       store.set(key, JSON.stringify({ ...m, sent: { token, chg: m.chg } }));
-      const r = await api('/saves/' + g.id, { method: 'PUT', body: { base: m.rev, data, device: store.get('portal_device') || 'Gerät', token } });
+      const r = await api('/saves/' + g.id, { method: 'PUT', body: { base: m.rev, epoch: m.epoch, data, device: store.get('portal_device') || 'Gerät', token } });
       const n = localState(g);
-      if (n) store.set(key, JSON.stringify({ ...n, rev: r.rev, synced: m.chg, sent: null }));
+      if (n) store.set(key, JSON.stringify({ ...n, epoch: r.epoch, rev: r.rev, synced: m.chg, sent: null }));
       saves[g.id] = { ...s, rev: r.rev, t: r.t };
     };
     try { await (navigator.locks ? navigator.locks.request('portal_' + g.id, job) : job()); } catch {}
@@ -71,7 +72,8 @@ async function pushOpen() {
 async function load() {
   try { games = await api('/games'); } catch { games = games.length ? games : []; }
   try {
-    const me = (await api('/me')).user;
+    const info = await api('/me'), me = info.user;
+    backupError = info.backupError || '';
     online = true;
     // Eine abgelaufene Anmeldung ist kein Abmelden: der Stand auf dem Gerät bleibt dieser Person
     expired = !!user && !me;

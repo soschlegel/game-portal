@@ -1,5 +1,5 @@
 // Verwaltung: docker compose exec portal node src/cli.js <befehl>
-import { DATA, loadGames } from './config.js';
+import { BACKUPS, BACKUP_DAYS, DATA, dropRoot, loadGames } from './config.js';
 import { newPassword, openDb } from './db.js';
 import { GameStore } from './games.js';
 
@@ -16,6 +16,7 @@ const HELP = `Befehle:
   backup                       Datenbank jetzt sichern`;
 
 const [a, b, c, d] = process.argv.slice(2);
+dropRoot();
 const db = openDb(DATA), store = new GameStore(loadGames(), DATA);
 const fail = m => { console.error(m); process.exitCode = 1; };
 
@@ -44,6 +45,8 @@ else if (a === 'user' && b === 'add' && c) {
 else if (a === 'games' && (b === 'pin' && c && d || b === 'unpin' && c)) {
   if (!store.games.has(c)) fail(`Spiel "${c}" gibt es nicht.`);
   else { const v = store.pin(c, b === 'pin' ? d : null); if (v) console.log(`${c} läuft jetzt mit ${v.slice(0, 7)}`); else fail('Version nicht vorhanden.'); }
-} else if (a === 'backup') console.log(db.backup());
+} else if (a === 'backup') {
+  try { console.log(db.backup(BACKUPS, BACKUP_DAYS)); } catch (e) { fail(`Sicherung nach ${BACKUPS} fehlgeschlagen: ${e.message}`); }
+}
 else console.log(HELP);
 db.close();
