@@ -4,16 +4,22 @@ Startseite für unsere Browser-Spiele unter https://games.sschlegel.eu, mit Anme
 
 Die Spiele bleiben in ihren eigenen GitHub-Repos. Der Container holt sie alle 5 Minuten ab und bettet beim Ausliefern `public/sync.js` ein. An den Spielen selbst ändert sich nichts.
 
-## Einrichten
+## Einrichten in Portainer
 
-```sh
-cp .env.example .env      # Name und Passwort des ersten Admins eintragen
-docker compose up -d --build
-```
+GitHub Actions baut bei jedem Push auf `main` das Image `ghcr.io/soschlegel/game-portal` und setzt danach den Branch `deploy` auf diesen Stand. Portainer lädt nur das fertige Image.
 
-Beim Start wird der Admin aus `ADMIN_USER` und `ADMIN_PASSWORD` angelegt (Passwort mindestens 8 Zeichen). Gibt es das Konto schon, bleibt sein Passwort unverändert, die Werte in `.env` setzen es also nicht zurück.
+1. **Image erreichbar machen:** In GitHub unter *Packages → game-portal → Package settings* die Sichtbarkeit auf öffentlich stellen. Soll es privat bleiben, in Portainer unter *Registries* `ghcr.io` mit GitHub-Name und einem Token mit `read:packages` eintragen.
+2. **Stack anlegen:** *Stacks → Add stack*, Name `games`, dann den Inhalt von `docker-compose.yml` in den Web editor einfügen.
+3. **Variablen eintragen:** mindestens `ADMIN_USER` und `ADMIN_PASSWORD`, alle weiteren stehen in `stack.env.example`.
+4. **Deploy the stack.** Im Log des Containers steht `Admin "…" angelegt` und je Spiel `neue Version …`.
 
-Danach den Reverse Proxy für `games.sschlegel.eu` auf `127.0.0.1:8095` zeigen lassen.
+Aktualisieren: im Stack *Update the stack* mit *Re-pull image*.
+
+Wer den Stack statt über den Web editor aus dem Repository anlegt, nimmt den Branch `deploy`. Das Repo ist privat, Portainer braucht dafür einen GitHub-Token.
+
+Beim Start wird der Admin aus `ADMIN_USER` und `ADMIN_PASSWORD` angelegt (Passwort mindestens 8 Zeichen). Gibt es das Konto schon, bleibt sein Passwort unverändert, die Variablen setzen es also nicht zurück.
+
+Danach den Reverse Proxy für `games.sschlegel.eu` auf den Port 8095 zeigen lassen. Läuft der Proxy in einem Container (etwa Nginx Proxy Manager), `PORTAL_PORT` auf `8095` setzen, sonst erreicht er das Portal nicht.
 
 - **HTTPS ist Pflicht.** Ohne HTTPS gibt es weder Anmeldung (Secure-Cookie) noch Offline-Modus.
 - **Uploadgröße:** mindestens 8 MB erlauben, bei nginx `client_max_body_size 8m;`.
@@ -31,11 +37,11 @@ Admins finden auf der Startseite oben den Knopf „Benutzer“. Nach dem Zurück
 
 ## Verwalten
 
-`docker compose exec portal node src/cli.js` zeigt alle Befehle: Konten anlegen und löschen, Rolle ändern, Passwort zurücksetzen (auch für ausgesperrte Admins), Spiele sofort abholen, auf eine ältere Spielversion zurückgehen.
+In Portainer unter *Containers → games-portal-1 → Console* mit `/bin/sh` verbinden. `node src/cli.js` zeigt alle Befehle: Konten anlegen und löschen, Rolle ändern, Passwort zurücksetzen (auch für ausgesperrte Admins), Spiele sofort abholen, auf eine ältere Spielversion zurückgehen.
 
 ## Neues Spiel aufnehmen
 
-In `games.json` einen Eintrag ergänzen, dann `docker compose restart portal`.
+In `games.json` einen Eintrag ergänzen und auf `main` pushen. Nach dem Build den Stack mit *Re-pull image* aktualisieren.
 
 | Feld | Bedeutung |
 | --- | --- |
@@ -43,7 +49,7 @@ In `games.json` einen Eintrag ergänzen, dann `docker compose restart portal`.
 | `repo` | öffentliche Git-Adresse |
 | `saveKeys` | localStorage-Schlüssel mit dem Spielstand, der wichtigste zuerst |
 | `lockKeys` | Schlüssel einer Tab-Sperre, falls vorhanden |
-| `cover` | Bild aus `public/covers/`, danach neu bauen |
+| `cover` | Bild aus `public/covers/` |
 
 Das Spiel muss mit `localStorage.setItem()` speichern (nicht `localStorage.name = …`) und eigene, eindeutige Schlüssel benutzen. Seine Startdatei muss mit `</html>` enden, sonst gilt der Upload als unvollständig und die alte Version bleibt aktiv.
 
@@ -51,7 +57,7 @@ Das Spiel muss mit `localStorage.setItem()` speichern (nicht `localStorage.name 
 
 - Jeder Stand hat auf dem Server eine fortlaufende Nummer. Baut ein Gerät auf einem älteren auf, fragt das Spiel, welcher weitergehen soll.
 - Aufgehoben werden die letzten 20 Stände, dazu einer je Stunde für einen Tag und einer je Tag für 30 Tage.
-- Die Datenbank liegt im Volume unter `/data/portal.db`. Täglich entsteht eine Kopie in `/data/backups/`, 14 bleiben. Diese Kopien liegen auf derselben Platte, also in die Server-Sicherung aufnehmen.
+- Die Datenbank liegt im Volume `games_data` unter `/data/portal.db`. Täglich entsteht eine Kopie in `/data/backups/`, 14 bleiben. Diese Kopien liegen auf derselben Platte, also in die Server-Sicherung aufnehmen.
 
 ## Tests
 

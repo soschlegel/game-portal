@@ -1,0 +1,16 @@
+# Stack für Portainer. Variablen: siehe stack.env.example
+services:
+  portal:
+    image: ${IMAGE_REPO:-ghcr.io/soschlegel/game-portal}:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Berlin
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      PULL_MINUTES: ${PULL_MINUTES:-5}
+    ports:
+      - "${PORTAL_PORT:-127.0.0.1:8095}:8080"
+    volumes:
+      - data:/data
+volumes:
+  data:

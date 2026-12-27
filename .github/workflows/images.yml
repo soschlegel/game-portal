@@ -1,0 +1,50 @@
+# Prüft jeden Stand. Auf main entsteht danach das Image ghcr.io/<owner>/game-portal
+# (latest und sha-<7 Zeichen>), zuletzt rückt der Branch "deploy" auf diesen Commit nach.
+name: Image
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: image-${{ github.ref }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm test
+      - run: echo "TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+      - run: docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+      - name: Image starten und Spiele holen
+        run: |
+          docker run -d --name portal -p 8080:8080 -e ADMIN_USER=Test -e ADMIN_PASSWORD=nur-ein-test "$IMAGE:$TAG"
+          for i in $(seq 30); do
+            if curl -fs localhost:8080/reptilia/ | grep '__PORTAL_GAME=' >/dev/null && curl -fs localhost:8080/drachenhain/ | grep '__PORTAL_GAME=' >/dev/null; then
+              docker exec portal node src/cli.js user list | grep 'Test (admin)' && exit 0
+            fi
+            sleep 2
+          done
+          docker logs portal
+          exit 1
+      - name: Image veröffentlichen
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"
+      - name: Branch deploy nachziehen
+        if: github.ref == 'refs/heads/main'
+        run: git push --force origin HEAD:refs/heads/deploy
