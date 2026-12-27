@@ -14,7 +14,7 @@ const commit = html => { writeFileSync(join(repo, 'index.html'), html); git('add
 mkdirSync(repo); git('init', '-q');
 commit('<!DOCTYPE html><html><head><title>A</title></head><body>eins</body></html>');
 
-const games = [{ id: 'spiel', title: 'Spiel', repo, entry: 'index.html', saveKeys: ['s1', 's2'], lockKeys: [] }];
+const games = [{ id: 'spiel', title: 'Spiel', icon: '/icons/x.png', repo, entry: 'index.html', saveKeys: ['s1', 's2'], lockKeys: [] }];
 const store = new GameStore(games, join(dir, 'data')), db = openDb(join(dir, 'data'));
 let url, server;
 test.before(async () => {
@@ -39,6 +39,16 @@ test('liefert das Spiel mit Sync-Script vor dem Spielinhalt aus', async () => {
   const h = await (await fetch(url + '/spiel/')).text();
   assert.ok(h.indexOf('__PORTAL_GAME') < h.indexOf('<title>A') && h.includes('eins'));
   assert.equal((await fetch(url + '/spiel', { redirect: 'manual' })).status, 301);
+});
+test('PWA: Manifest mit Spielen, Kennung des Stands überall gleich, auch im Spiel installierbar', async () => {
+  const m = await (await fetch(url + '/manifest.webmanifest')).json();
+  assert.deepEqual(m.shortcuts, [{ name: 'Spiel', url: '/spiel/', icons: [{ src: '/icons/x.png', sizes: '192x192', type: 'image/png' }] }]);
+  for (const f of [...m.icons, ...m.screenshots]) assert.equal((await fetch(url + f.src)).status, 200, f.src);
+  const { build } = (await call('GET', '/api/me')).body;
+  assert.match(build, /^[0-9a-f]{12}$/);
+  assert.ok((await (await fetch(url + '/')).text()).includes(`data-build="${build}"`));
+  assert.ok((await (await fetch(url + '/sw.js')).text()).includes(build));
+  assert.match(await (await fetch(url + '/spiel/')).text(), /<head><link rel="manifest"/);
 });
 test('gibt keine Dateien außerhalb des Spiels heraus', async () => {
   symlinkSync('/etc/passwd', join(store.current('spiel').dir, 'leak.txt'));
