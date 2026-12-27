@@ -1,0 +1,195 @@
+import { createServer } from 'node:http';
+import { readFileSync, readdirSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { DATA, PORT, PULL_MINUTES, ROOT, loadGames } from './config.js';
+import { SESSION_MS, openDb } from './db.js';
+import { GameStore } from './games.js';
+
+const COOKIE = 'games_session';
+const MAX_BODY = 8e6;
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.ico': 'image/x-icon', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8',
+};
+
+class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
+
+export function createPortal({ games, store, db }) {
+  const byId = new Map(games.map(g => [g.id, g]));
+  const pub = join(ROOT, 'public');
+  const pubFiles = new Set(readdirSync(pub, { recursive: true, withFileTypes: true })
+    .filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(pub.length)));
+  const cache = new Map(); // fertige Antworten, damit nicht jedes Mal neu gepackt wird
+  const fails = new Map(); // Fehlversuche je Absender
+
+  function sendFile(req, res, key, type, make) {
+    let c = cache.get(key);
+    if (!c) {
+      const body = make();
+      c = { body, etag: '"' + createHash('sha1').update(body).digest('base64url') + '"', gz: /text|json|javascript|svg/.test(type) ? gzipSync(body) : null };
+      if (cache.size > 300) cache.clear();
+      cache.set(key, c);
+    }
+    res.setHeader('Content-Type', type);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Vary', 'Accept-Encoding');
+    const gz = c.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const etag = gz ? c.etag.slice(0, -1) + '-gz"' : c.etag;
+    res.setHeader('ETag', etag);
+    // Manche Reverse Proxies machen aus dem ETag ein schwaches W/"..."
+    if ((req.headers['if-none-match'] || '').replace(/^W\//, '') === etag) { res.statusCode = 304; return res.end(); }
+    if (gz) res.setHeader('Content-Encoding', 'gzip');
+    const out = gz ? c.gz : c.body;
+    res.setHeader('Content-Length', out.length);
+    res.end(req.method === 'HEAD' ? undefined : out);
+  }
+
+  function gamePage(g, file) {
+    const cfg = JSON.stringify({ id: g.id, title: g.title, saveKeys: g.saveKeys, lockKeys: g.lockKeys }).replace(/</g, '\\u003c');
+    // Direkt eingebettet: das Script muss fertig sein, bevor das Spiel seinen Stand liest
+    const tag = `<script>window.__PORTAL_GAME=${cfg};\n${readFileSync(join(pub, 'sync.js'), 'utf8')}</script>`;
+    const html = readFileSync(file, 'utf8');
+    const at = /<head(\s[^>]*)?>/i.exec(html);
+    if (at) return Buffer.from(html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length));
+    const doc = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] || '';
+    return Buffer.from(doc + tag + html.slice(doc.length));
+  }
+
+  async function body(req) {
+    if (!/^application\/json\b/.test(req.headers['content-type'] || '')) throw new HttpError(415, 'JSON erwartet');
+    let size = 0; const parts = [];
+    for await (const p of req) { if ((size += p.length) > MAX_BODY) throw new HttpError(413, 'Zu groß'); parts.push(p); }
+    try {
+      const v = JSON.parse(Buffer.concat(parts).toString('utf8'));
+      if (v && typeof v === 'object') return v;
+    } catch {}
+    throw new HttpError(400, 'Ungültiges JSON');
+  }
+  const cookieOf = req => (req.headers.cookie || '').split(/;\s*/).find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
+  const setCookie = (res, v, ms) => res.setHeader('Set-Cookie', `${COOKIE}=${v}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${Math.floor(ms / 1000)}`);
+  const json = (res, v, code = 200) => {
+    res.statusCode = code;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(JSON.stringify(v));
+  };
+  const cleanDevice = d => String(d || 'Gerät').slice(0, 60);
+  function cleanData(g, d) {
+    if (!d || typeof d !== 'object' || typeof d[g.saveKeys[0]] !== 'string') throw new HttpError(400, 'Kein Spielstand');
+    const out = {};
+    for (const k of g.saveKeys) if (typeof d[k] === 'string') out[k] = d[k];
+    return JSON.stringify(out);
+  }
+
+  async function api(req, res, path) {
+    const m = req.method, token = cookieOf(req);
+    // Schreibende Aufrufe nur von der eigenen Seite: fremde Seiten können diesen Header nicht setzen
+    if (m !== 'GET' && req.headers['x-portal'] !== '1') throw new HttpError(403, 'Nicht erlaubt');
+
+    if (path === '/api/health' && m === 'GET') return json(res, { ok: true });
+    if (path === '/api/games' && m === 'GET')
+      return json(res, games.map(g => ({ id: g.id, title: g.title, text: g.text || '', cover: g.cover || '', saveKeys: g.saveKeys, ready: !!store.current(g.id) })));
+    if (path === '/api/login' && m === 'POST') {
+      const b = await body(req);
+      const ip = (req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress;
+      const now = Date.now();
+      for (const [k, f] of fails) if (f.until < now) fails.delete(k);
+      const f = fails.get(ip) || { n: 0, until: 0 };
+      if (f.n >= 10) throw new HttpError(429, 'Zu viele Versuche. Bitte in 15 Minuten noch einmal.');
+      f.n++; f.until = now + 15 * 60e3; fails.set(ip, f);
+      const u = await db.checkLogin(String(b.name || '').trim(), String(b.password || '').slice(0, 500));
+      if (!u) throw new HttpError(401, 'Name oder Passwort stimmt nicht.');
+      fails.delete(ip);
+      setCookie(res, db.newSession(u.id), SESSION_MS);
+      return json(res, { user: u });
+    }
+    const s = token ? db.session(token) : null;
+    if (s?.renew) setCookie(res, token, SESSION_MS);
+    const user = s && { id: s.id, name: s.name };
+    if (path === '/api/me' && m === 'GET') return json(res, { user });
+    if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
+
+    if (!path.startsWith('/api/saves')) throw new HttpError(404, 'Nicht gefunden');
+    if (!user) throw new HttpError(401, 'Bitte anmelden');
+    if (path === '/api/saves' && m === 'GET') {
+      const out = {};
+      for (const g of games) { const h = db.head(user.id, g.id); if (h) out[g.id] = { rev: h.rev, t: h.t, device: h.device, token: h.token }; }
+      return json(res, { user, saves: out });
+    }
+    const [, id, sub] = /^\/api\/saves\/([^/]+)(?:\/(history|archive|restore))?$/.exec(path) || [];
+    const g = byId.get(id);
+    if (!g) throw new HttpError(404, 'Spiel nicht gefunden');
+    // Das Gerät sagt, für wen es speichert. Passt das nicht zur Anmeldung, würde ein fremder Stand überschrieben.
+    if (Number(req.headers['x-portal-user']) !== user.id) throw new HttpError(403, 'Anderer Nutzer angemeldet');
+    if (!sub && m === 'GET') {
+      const h = db.head(user.id, id);
+      return json(res, h ? { rev: h.rev, t: h.t, device: h.device, token: h.token, data: JSON.parse(h.data) } : { rev: 0 });
+    }
+    if (!sub && m === 'PUT') {
+      const b = await body(req);
+      const r = db.push(user.id, id, b.base, cleanData(g, b.data), cleanDevice(b.device), String(b.token || '').slice(0, 40));
+      return json(res, r, r.conflict ? 409 : 200);
+    }
+    if (sub === 'history' && m === 'GET') return json(res, db.history(user.id, id));
+    if (sub === 'archive' && m === 'POST') {
+      const b = await body(req);
+      db.archive(user.id, id, cleanData(g, b.data), cleanDevice(b.device));
+      return json(res, {});
+    }
+    if (sub === 'restore' && m === 'POST') {
+      const r = db.restore(user.id, id, Number((await body(req)).id));
+      if (!r) throw new HttpError(404, 'Diesen Stand gibt es nicht mehr');
+      return json(res, r);
+    }
+    throw new HttpError(405, 'Nicht erlaubt');
+  }
+
+  return createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    try {
+      let path;
+      try { path = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { throw new HttpError(400, 'Ungültige Adresse'); }
+      if (path.includes('\0')) throw new HttpError(400, 'Ungültige Adresse');
+      if (path.startsWith('/api/')) return await api(req, res, path);
+      if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Nicht erlaubt');
+
+      const p = path === '/' ? '/index.html' : path;
+      if (pubFiles.has(p)) return sendFile(req, res, p, TYPES[extname(p)] || 'application/octet-stream', () => readFileSync(join(pub, p)));
+
+      const [, id, rest] = /^\/([^/]+)(?:\/(.*))?$/s.exec(path) || [];
+      const g = byId.get(id);
+      if (!g) throw new HttpError(404, 'Nicht gefunden');
+      if (rest === undefined) { res.writeHead(301, { Location: `/${id}/` }); return res.end(); }
+      const name = rest || g.entry, file = store.file(id, name);
+      if (!file) throw new HttpError(404, rest ? 'Nicht gefunden' : 'Das Spiel wird gerade geholt. Bitte gleich noch einmal versuchen.');
+      const version = store.current(id).version;
+      sendFile(req, res, `${id}@${version}/${name}`, TYPES[extname(name).toLowerCase()] || 'application/octet-stream',
+        () => name === g.entry ? gamePage(g, file) : readFileSync(file));
+    } catch (e) {
+      if (!(e instanceof HttpError)) console.error(e);
+      if (res.headersSent) return res.destroy();
+      const code = e.code >= 400 && e.code < 600 ? e.code : 500, error = code === 500 ? 'Interner Fehler' : e.message;
+      if (req.url.startsWith('/api/')) return json(res, { error }, code);
+      res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(error);
+    }
+  });
+}
+
+if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
+  const games = loadGames(), store = new GameStore(games, DATA), db = openDb(DATA);
+  const server = createPortal({ games, store, db }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
+  const pull = () => store.pullAll().finally(() => setTimeout(pull, PULL_MINUTES * 60e3).unref());
+  pull();
+  const backup = () => { try { db.backup(); } catch (e) { console.error('Sicherung fehlgeschlagen:', e.message); } };
+  backup();
+  setInterval(backup, 24 * 3600e3).unref();
+  for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { server.close(() => { db.close(); process.exit(0); }); server.closeAllConnections(); });
+}
