@@ -28,7 +28,12 @@ dialog::backdrop{background:#000a}
 dialog p{margin:0 0 14px;color:var(--soft)}
 dialog .row{justify-content:flex-end;margin-top:16px}
 label{display:block;margin-bottom:12px;font-weight:600;font-size:15px}
-input{display:block;width:100%;margin-top:4px;font:400 17px/1.3 system-ui,sans-serif;padding:11px 12px;border-radius:10px;border:1px solid #ffffff55;background:#0b1512;color:var(--text)}
+input,select{display:block;width:100%;margin-top:4px;font:400 17px/1.3 system-ui,sans-serif;padding:11px 12px;border-radius:10px;border:1px solid #ffffff55;background:#0b1512;color:var(--text)}
+h3{font:600 18px/1.3 system-ui,sans-serif;margin:0 0 10px}
+dialog ul+form,form+form{border-top:1px solid var(--line);margin-top:8px;padding-top:16px}
+#secret{background:#0b1512;border:1px solid var(--accent);border-radius:12px;padding:12px 14px;color:var(--text);overflow-wrap:anywhere}
+#secret b{user-select:all;font-family:ui-monospace,monospace}
+li>div{min-width:0;overflow-wrap:anywhere}
 dialog .err{color:var(--bad)}
 ul{list-style:none;margin:0;padding:0;max-height:50dvh;overflow:auto}
 li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}

@@ -7,20 +7,31 @@ Die Spiele bleiben in ihren eigenen GitHub-Repos. Der Container holt sie alle 5 
 ## Einrichten
 
 ```sh
+cp .env.example .env      # Name und Passwort des ersten Admins eintragen
 docker compose up -d --build
-docker compose exec portal node src/cli.js user add Name
 ```
 
-Der zweite Befehl zeigt das Passwort einmal an. Danach den Reverse Proxy für `games.sschlegel.eu` auf `127.0.0.1:8095` zeigen lassen.
+Beim Start wird der Admin aus `ADMIN_USER` und `ADMIN_PASSWORD` angelegt (Passwort mindestens 8 Zeichen). Gibt es das Konto schon, bleibt sein Passwort unverändert, die Werte in `.env` setzen es also nicht zurück.
+
+Danach den Reverse Proxy für `games.sschlegel.eu` auf `127.0.0.1:8095` zeigen lassen.
 
 - **HTTPS ist Pflicht.** Ohne HTTPS gibt es weder Anmeldung (Secure-Cookie) noch Offline-Modus.
 - **Uploadgröße:** mindestens 8 MB erlauben, bei nginx `client_max_body_size 8m;`.
 - **`X-Forwarded-For`** muss der Proxy setzen, bei nginx `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. Danach richtet sich die Bremse bei falschen Passwörtern.
 - **Kein zusätzlicher Login davor** (Authelia, Basic Auth): das stört Offline-Start und Abgleich.
 
+## Rollen
+
+| Rolle | Darf |
+| --- | --- |
+| User | spielen, eigene Stände speichern und zurückholen |
+| Admin | dasselbe, dazu Konten anlegen und Passwörter zurücksetzen |
+
+Admins finden auf der Startseite oben den Knopf „Benutzer“. Nach dem Zurücksetzen muss sich die Person auf ihren Geräten neu anmelden, ihre Stände bleiben. Admins sehen im Portal keine fremden Spielstände.
+
 ## Verwalten
 
-`docker compose exec portal node src/cli.js` zeigt alle Befehle: Konten anlegen, Passwort zurücksetzen, Spiele sofort abholen, auf eine ältere Spielversion zurückgehen.
+`docker compose exec portal node src/cli.js` zeigt alle Befehle: Konten anlegen und löschen, Rolle ändern, Passwort zurücksetzen (auch für ausgesperrte Admins), Spiele sofort abholen, auf eine ältere Spielversion zurückgehen.
 
 ## Neues Spiel aufnehmen
 

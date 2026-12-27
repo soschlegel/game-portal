@@ -17,7 +17,8 @@ export function openDb(dir) {
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users(
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, pass TEXT NOT NULL, created INTEGER NOT NULL);
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, pass TEXT NOT NULL, created INTEGER NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user');
     CREATE TABLE IF NOT EXISTS sessions(
       token TEXT PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, seen INTEGER NOT NULL);
     -- rev ist die fortlaufende Nummer; NULL = bei einem Konflikt verworfener Stand, nur zum Zurückholen
@@ -26,6 +27,9 @@ export function openDb(dir) {
       game TEXT NOT NULL, rev INTEGER, data TEXT NOT NULL, device TEXT NOT NULL, t INTEGER NOT NULL, token TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS saves_rev ON saves(user, game, rev);
   `);
+  // Datenbanken aus der Zeit vor den Rollen
+  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'role'))
+    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
   const q = {
     head: db.prepare('SELECT * FROM saves WHERE user=? AND game=? AND rev IS NOT NULL ORDER BY rev DESC LIMIT 1'),
     add: db.prepare('INSERT INTO saves(user,game,rev,data,device,t,token) VALUES(?,?,?,?,?,?,?)'),
@@ -55,23 +59,38 @@ export function openDb(dir) {
 
   return {
     raw: db,
-    async addUser(name, password) {
-      db.prepare('INSERT INTO users(name,pass,created) VALUES(?,?,?)').run(name, await hash(password), Date.now());
+    async addUser(name, password, role = 'user') {
+      name = checkName(name); checkPassword(password); checkRole(role);
+      const pass = await hash(password);
+      if (db.prepare('SELECT 1 FROM users WHERE name=?').get(name)) throw new InputError(`"${name}" gibt es schon.`);
+      db.prepare('INSERT INTO users(name,pass,created,role) VALUES(?,?,?,?)').run(name, pass, Date.now(), role);
+      return name;
     },
-    async setPassword(name, password) {
-      const u = db.prepare('SELECT id FROM users WHERE name=?').get(name);
-      if (!u) return false;
-      db.prepare('UPDATE users SET pass=? WHERE id=?').run(await hash(password), u.id);
-      db.prepare('DELETE FROM sessions WHERE user=?').run(u.id);
+    // Meldet alle Geräte dieser Person ab, außer dem, auf dem gerade geändert wird
+    async setPassword(id, password, keepToken = '') {
+      checkPassword(password);
+      const pass = await hash(password);
+      if (!db.prepare('UPDATE users SET pass=? WHERE id=?').run(pass, id).changes) return false;
+      db.prepare('DELETE FROM sessions WHERE user=? AND token<>?').run(id, sha(keepToken));
       return true;
     },
+    setRole(id, role) { checkRole(role); return db.prepare('UPDATE users SET role=? WHERE id=?').run(role, id).changes > 0; },
+    findUser: name => db.prepare('SELECT id,name,role FROM users WHERE name=?').get(String(name).trim()) || null,
+    getUser: id => db.prepare('SELECT id,name,role FROM users WHERE id=?').get(id) || null,
+    // Admin aus den Docker-Einstellungen. Ein vorhandenes Passwort bleibt, damit ein Neustart keine Änderung zurückdreht.
+    async ensureAdmin(name, password) {
+      const u = this.findUser(name);
+      if (!u) { await this.addUser(name, password, 'admin'); return 'angelegt'; }
+      if (u.role !== 'admin') { this.setRole(u.id, 'admin'); return 'zum Admin gemacht'; }
+      return null;
+    },
     removeUser: name => db.prepare('DELETE FROM users WHERE name=?').run(name).changes > 0,
-    users: () => db.prepare('SELECT id,name,created FROM users ORDER BY name').all(),
+    users: () => db.prepare('SELECT id,name,role,created FROM users ORDER BY name').all(),
     async checkLogin(name, password) {
       const u = db.prepare('SELECT * FROM users WHERE name=?').get(name);
       // Auch ohne Treffer rechnen, damit die Antwortzeit keine Namen verrät
       const ok = await verify(password, u ? u.pass : DUMMY);
-      return u && ok ? { id: u.id, name: u.name } : null;
+      return u && ok ? { id: u.id, name: u.name, role: u.role } : null;
     },
     newSession(user) {
       const token = randomBytes(32).toString('base64url');
@@ -80,11 +99,11 @@ export function openDb(dir) {
       return token;
     },
     session(token) {
-      const s = db.prepare('SELECT s.seen,u.id,u.name FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=?').get(sha(token));
+      const s = db.prepare('SELECT s.seen,u.id,u.name,u.role FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=?').get(sha(token));
       if (!s || s.seen < Date.now() - SESSION_MS) return null;
       const renew = Date.now() - s.seen > DAY;
       if (renew) db.prepare('UPDATE sessions SET seen=? WHERE token=?').run(Date.now(), sha(token));
-      return { id: s.id, name: s.name, renew };
+      return { id: s.id, name: s.name, role: s.role, renew };
     },
     endSession: token => db.prepare('DELETE FROM sessions WHERE token=?').run(sha(token)),
 
@@ -123,6 +142,18 @@ export function openDb(dir) {
     close: () => db.close(),
   };
 }
+
+export class InputError extends Error {}
+export const newPassword = () => randomBytes(9).toString('base64url');
+function checkName(n) {
+  n = String(n ?? '').trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u.test(n)) throw new InputError('Der Name darf Buchstaben, Ziffern, Leerzeichen, Punkt und Strich enthalten, höchstens 40 Zeichen.');
+  return n;
+}
+function checkPassword(p) {
+  if (typeof p !== 'string' || p.length < 8 || p.length > 500) throw new InputError('Das Passwort braucht mindestens 8 Zeichen.');
+}
+function checkRole(r) { if (r !== 'admin' && r !== 'user') throw new InputError('Die Rolle muss admin oder user sein.'); }
 
 async function hash(password) {
   const salt = randomBytes(16);

@@ -36,6 +36,25 @@
   <p class="err" role="alert" hidden></p>
   <div class="row"><button type="button" class="quiet" data-close>Schließen</button></div>
 </dialog>
+<dialog id="users" aria-labelledby="users-t">
+  <h2 id="users-t">Benutzer</h2>
+  <p id="secret" role="status" hidden></p>
+  <ul></ul>
+  <form id="pass" hidden>
+    <h3></h3>
+    <label>Neues Passwort<input name="password" type="text" minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Leer lassen für ein zufälliges"></label>
+    <div class="row"><button type="button" class="quiet">Abbrechen</button><button type="submit" class="main">Zurücksetzen</button></div>
+  </form>
+  <form id="add">
+    <h3>Neues Konto</h3>
+    <label>Name<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+    <label>Passwort<input name="password" type="text" minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Leer lassen für ein zufälliges"></label>
+    <label>Rolle<select name="role"><option value="user">User: spielen</option><option value="admin">Admin: auch Benutzer verwalten</option></select></label>
+    <div class="row"><button type="submit" class="main">Anlegen</button></div>
+  </form>
+  <p class="err" role="alert" hidden></p>
+  <div class="row"><button type="button" class="quiet" data-close>Schließen</button></div>
+</dialog>
 <noscript>Diese Seite braucht JavaScript.</noscript>
 <script src="/app.js"></script>
 </body>

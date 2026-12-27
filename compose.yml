@@ -6,6 +6,9 @@ services:
     environment:
       TZ: Europe/Berlin
       PULL_MINUTES: 5
+      # Erster Admin, Werte stehen in der Datei .env (Vorlage: .env.example)
+      ADMIN_USER: ${ADMIN_USER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
     ports:
       # Nur für einen Reverse Proxy auf demselben Rechner. Läuft er in Docker, stattdessen ein gemeinsames Netz nutzen.
       - "127.0.0.1:8095:8080"

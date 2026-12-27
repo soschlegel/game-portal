@@ -31,7 +31,7 @@ function stateText(g) {
 }
 function render() {
   $('#account').replaceChildren(...(user
-    ? [el('span', { textContent: user.name }), expired ? el('button', { className: 'main', textContent: 'Neu anmelden', onclick: openLogin }) : el('button', { className: 'quiet', textContent: 'Abmelden', onclick: logout })]
+    ? [el('span', { textContent: user.name }), ...(expired ? [el('button', { className: 'main', textContent: 'Neu anmelden', onclick: openLogin })] : [...(user.role === 'admin' && online ? [el('button', { className: 'quiet', textContent: 'Benutzer', onclick: openUsers })] : []), el('button', { className: 'quiet', textContent: 'Abmelden', onclick: logout })])]
     : [el('button', { className: 'main', textContent: 'Anmelden', onclick: openLogin })]));
   const note = !online ? 'Du bist offline. Spielen geht trotzdem, gespeichert wird später.'
     : expired ? 'Deine Anmeldung ist abgelaufen. Melde dich neu an, damit deine Stände wieder hochgeladen werden.' : '';
@@ -120,6 +120,43 @@ async function openHistory(g) {
     }));
   } catch (x) { fail(x); }
 }
+/* ---------- Benutzer (nur Admins, der Server prüft das selbst) ---------- */
+const usersErr = x => { const e = $('#users > .err'); e.textContent = x ? (x.status ? x.message : 'Keine Verbindung zum Server.') : ''; e.hidden = !x; };
+function showSecret(text, password) {
+  $('#secret').replaceChildren(text + ' Passwort: ', el('b', { textContent: password }), '. Es wird nur jetzt angezeigt.');
+  $('#secret').hidden = false; $('#users').scrollTop = 0;
+}
+async function listUsers() {
+  const list = await api('/users');
+  $('#users ul').replaceChildren(...list.map(u => el('li', {},
+    el('div', { textContent: u.name }, el('small', { textContent: u.role === 'admin' ? 'Admin' : 'User' })),
+    el('button', { className: 'quiet', textContent: 'Passwort', ariaLabel: `Passwort von ${u.name} zurücksetzen`, onclick: () => {
+      const f = $('#pass'); f.reset(); usersErr(); $('#secret').hidden = true;
+      f.querySelector('h3').textContent = `Passwort für ${u.name}`;
+      f.dataset.id = u.id; f.hidden = false; $('#add').hidden = true; f.password.focus();
+    } }))));
+}
+function closePass() { $('#pass').hidden = true; $('#add').hidden = false; }
+async function openUsers() {
+  usersErr(); closePass(); $('#add').reset(); $('#secret').hidden = true; $('#users ul').replaceChildren();
+  $('#users').showModal();
+  try { await listUsers(); } catch (x) { usersErr(x); }
+}
+$('#pass [type=button]').onclick = closePass;
+for (const [id, send, text] of [
+  ['#add', f => ['/users', { name: f.name.value, password: f.password.value, role: f.role.value }], n => `Konto „${n}“ ist angelegt.`],
+  ['#pass', f => [`/users/${f.dataset.id}/password`, { password: f.password.value }], n => `Neues Passwort für „${n}“ gesetzt.`],
+]) $(id).addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, b = f.querySelector('[type=submit]'), [path, body] = send(f);
+  usersErr(); $('#secret').hidden = true; b.disabled = true;
+  try {
+    const r = await api(path, { method: 'POST', body });
+    f.reset(); closePass(); showSecret(text(r.name), r.password);
+    await listUsers();
+  } catch (x) { usersErr(x); }
+  b.disabled = false;
+});
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 addEventListener('online', load);
 addEventListener('offline', () => { online = false; render(); });

@@ -1,12 +1,12 @@
 // Verwaltung: docker compose exec portal node src/cli.js <befehl>
-import { randomBytes } from 'node:crypto';
 import { DATA, loadGames } from './config.js';
-import { openDb } from './db.js';
+import { newPassword, openDb } from './db.js';
 import { GameStore } from './games.js';
 
 const HELP = `Befehle:
   user list                    Konten anzeigen
-  user add <name>              Konto anlegen, zeigt ein neues Passwort
+  user add <name> [--admin]    Konto anlegen, zeigt ein neues Passwort
+  user role <name> admin|user  Rolle ändern
   user reset <name>            neues Passwort, meldet alle Geräte ab
   user remove <name> --ja      Konto samt Spielständen löschen
   games                        Spiele und Versionen anzeigen
@@ -17,17 +17,20 @@ const HELP = `Befehle:
 
 const [a, b, c, d] = process.argv.slice(2);
 const db = openDb(DATA), store = new GameStore(loadGames(), DATA);
-const pass = () => randomBytes(9).toString('base64url');
 const fail = m => { console.error(m); process.exitCode = 1; };
 
-if (a === 'user' && b === 'list') for (const u of db.users()) console.log(u.name);
+if (a === 'user' && b === 'list') for (const u of db.users()) console.log(`${u.name} (${u.role})`);
 else if (a === 'user' && b === 'add' && c) {
-  const p = pass();
-  try { await db.addUser(c.trim(), p); console.log(`Konto "${c.trim()}" angelegt. Passwort: ${p}`); }
-  catch (e) { fail(/UNIQUE/.test(e.message) ? `"${c}" gibt es schon.` : e.message); }
+  const p = newPassword();
+  try { console.log(`Konto "${await db.addUser(c, p, d === '--admin' ? 'admin' : 'user')}" angelegt. Passwort: ${p}`); }
+  catch (e) { fail(e.message); }
+} else if (a === 'user' && b === 'role' && c && d) {
+  const u = db.findUser(c);
+  if (!u) fail(`"${c}" gibt es nicht.`);
+  else try { db.setRole(u.id, d); console.log(`${u.name} ist jetzt ${d}.`); } catch (e) { fail(e.message); }
 } else if (a === 'user' && b === 'reset' && c) {
-  const p = pass();
-  if (await db.setPassword(c, p)) console.log(`Neues Passwort für "${c}": ${p}`); else fail(`"${c}" gibt es nicht.`);
+  const p = newPassword(), u = db.findUser(c);
+  if (u && await db.setPassword(u.id, p)) console.log(`Neues Passwort für "${c}": ${p}`); else fail(`"${c}" gibt es nicht.`);
 } else if (a === 'user' && b === 'remove' && c) {
   if (d !== '--ja') fail(`Löscht "${c}" mit allen Spielständen. Zum Bestätigen --ja anhängen.`);
   else if (db.removeUser(c)) console.log('Gelöscht.'); else fail(`"${c}" gibt es nicht.`);

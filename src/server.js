@@ -4,7 +4,7 @@ import { extname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { DATA, PORT, PULL_MINUTES, ROOT, loadGames } from './config.js';
-import { SESSION_MS, openDb } from './db.js';
+import { InputError, SESSION_MS, newPassword, openDb } from './db.js';
 import { GameStore } from './games.js';
 
 const COOKIE = 'games_session';
@@ -86,6 +86,23 @@ export function createPortal({ games, store, db }) {
     return JSON.stringify(out);
   }
 
+  async function users(req, res, path, user, token) {
+    if (!user) throw new HttpError(401, 'Bitte anmelden');
+    if (user.role !== 'admin') throw new HttpError(403, 'Nur für Admins');
+    if (path === '/api/users' && req.method === 'GET') return json(res, db.users());
+    if (path === '/api/users' && req.method === 'POST') {
+      const b = await body(req), password = b.password || newPassword();
+      return json(res, { name: await db.addUser(b.name, password, b.role), password }, 201);
+    }
+    const id = Number(/^\/api\/users\/(\d+)\/password$/.exec(path)?.[1]);
+    if (id && req.method === 'POST') {
+      const password = (await body(req)).password || newPassword(), u = db.getUser(id);
+      if (!u || !await db.setPassword(id, password, id === user.id ? token : '')) throw new HttpError(404, 'Dieses Konto gibt es nicht mehr');
+      return json(res, { name: u.name, password });
+    }
+    throw new HttpError(404, 'Nicht gefunden');
+  }
+
   async function api(req, res, path) {
     const m = req.method, token = cookieOf(req);
     // Schreibende Aufrufe nur von der eigenen Seite: fremde Seiten können diesen Header nicht setzen
@@ -110,10 +127,11 @@ export function createPortal({ games, store, db }) {
     }
     const s = token ? db.session(token) : null;
     if (s?.renew) setCookie(res, token, SESSION_MS);
-    const user = s && { id: s.id, name: s.name };
+    const user = s && { id: s.id, name: s.name, role: s.role };
     if (path === '/api/me' && m === 'GET') return json(res, { user });
     if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
 
+    if (path === '/api/users' || path.startsWith('/api/users/')) return users(req, res, path, user, token);
     if (!path.startsWith('/api/saves')) throw new HttpError(404, 'Nicht gefunden');
     if (!user) throw new HttpError(401, 'Bitte anmelden');
     if (path === '/api/saves' && m === 'GET') {
@@ -173,6 +191,7 @@ export function createPortal({ games, store, db }) {
       sendFile(req, res, `${id}@${version}/${name}`, TYPES[extname(name).toLowerCase()] || 'application/octet-stream',
         () => name === g.entry ? gamePage(g, file) : readFileSync(file));
     } catch (e) {
+      if (e instanceof InputError) e = new HttpError(400, e.message);
       if (!(e instanceof HttpError)) console.error(e);
       if (res.headersSent) return res.destroy();
       const code = e.code >= 400 && e.code < 600 ? e.code : 500, error = code === 500 ? 'Interner Fehler' : e.message;
@@ -185,6 +204,12 @@ export function createPortal({ games, store, db }) {
 
 if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
   const games = loadGames(), store = new GameStore(games, DATA), db = openDb(DATA);
+  const { ADMIN_USER, ADMIN_PASSWORD } = process.env;
+  if (ADMIN_USER) {
+    try { const r = await db.ensureAdmin(ADMIN_USER, ADMIN_PASSWORD); if (r) console.log(`Admin "${ADMIN_USER}" ${r}`); }
+    catch (e) { console.error(`Admin aus ADMIN_USER/ADMIN_PASSWORD nicht angelegt: ${e.message}`); }
+  }
+  if (!db.users().some(u => u.role === 'admin')) console.warn('Es gibt noch keinen Admin. ADMIN_USER und ADMIN_PASSWORD setzen und neu starten.');
   const server = createPortal({ games, store, db }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
   const pull = () => store.pullAll().finally(() => setTimeout(pull, PULL_MINUTES * 60e3).unref());
   pull();

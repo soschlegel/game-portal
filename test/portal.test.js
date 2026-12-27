@@ -86,6 +86,45 @@ test('Stände: Nummern, Konflikt, Trennung der Nutzer, Zurückholen', async () =
   assert.equal((await call('POST', P + '/restore', { ...a, body: { id: h[0].id } })).body.rev, 3);
   assert.equal((await call('GET', P, a)).body.data.s1, 'weg');
 });
+test('Rollen: nur Admins verwalten Konten, Zurücksetzen meldet ab', async () => {
+  assert.equal(await db.ensureAdmin('Chef', 'geheim-chef'), 'angelegt');
+  assert.equal(await db.ensureAdmin('Chef', 'anderes-passwort'), null);
+  const chef = await login('Chef'), anna = await login('Anna');
+  for (const who of [anna, {}]) {
+    const code = who.uid ? 403 : 401;
+    assert.equal((await call('GET', '/api/users', who)).status, code);
+    assert.equal((await call('POST', '/api/users', { ...who, body: { name: 'X', role: 'admin' } })).status, code);
+    assert.equal((await call('POST', `/api/users/${chef.uid}/password`, { ...who, body: { password: 'uebernommen' } })).status, code);
+  }
+  const add = b => call('POST', '/api/users', { ...chef, body: b });
+  const neu = await add({ name: ' Cleo ', role: 'user' });
+  assert.equal(neu.status, 201);
+  assert.ok(neu.body.name === 'Cleo' && neu.body.password.length >= 12);
+  assert.equal((await add({ name: 'cleo', role: 'user' })).status, 400);
+  assert.equal((await add({ name: 'Dora', role: 'boss' })).status, 400);
+  assert.equal((await add({ name: 'Dora', role: 'user', password: 'kurz' })).status, 400);
+  const l = await call('GET', '/api/users', chef);
+  assert.ok(l.body.length === 4 && !JSON.stringify(l.body).includes('pass'));
+  const inn = p => call('POST', '/api/login', { body: { name: 'Anna', password: p } });
+  assert.equal((await call('POST', `/api/users/${anna.uid}/password`, { ...chef, body: { password: 'neu-fuer-anna' } })).status, 200);
+  assert.equal((await call('GET', P, anna)).status, 401);
+  assert.equal((await inn('geheim-anna')).status, 401);
+  assert.equal((await inn('neu-fuer-anna')).status, 200);
+  // Eigenes Passwort ändern meldet das eigene Gerät nicht ab
+  await call('POST', `/api/users/${chef.uid}/password`, { ...chef, body: { password: 'neu-fuer-chef' } });
+  assert.equal((await call('GET', '/api/users', chef)).status, 200);
+  db.setRole(chef.uid, 'user');
+  assert.equal((await call('GET', '/api/users', chef)).status, 403);
+});
+test('Datenbank ohne Rollen wird übernommen', async () => {
+  const d = join(dir, 'alt'), old = openDb(d);
+  await old.addUser('Anna', 'geheim-anna');
+  old.raw.exec('ALTER TABLE users DROP COLUMN role'); old.close();
+  const now = openDb(d);
+  assert.equal(now.findUser('Anna').role, 'user');
+  assert.equal(await now.ensureAdmin('anna', ''), 'zum Admin gemacht');
+  now.close();
+});
 test('Verlauf wird ausgedünnt, der aktuelle Stand bleibt', () => {
   const id = db.users().find(u => u.name === 'Ben').id, t0 = Date.UTC(2026, 0, 1);
   for (let i = 0; i < 2000; i++) db.push(id, 'spiel', i, '{}', 'D', '', t0 + i * 30 * 60e3);
