@@ -1,12 +1,13 @@
 // Verwaltung: docker compose exec portal node src/cli.js <befehl>
 import { BACKUPS, BACKUP_DAYS, DATA, dropRoot, loadGames } from './config.js';
 import { newPassword, openDb } from './db.js';
+import { mergeGames } from './catalog.js';
 import { GameStore } from './games.js';
 
 const HELP = `Befehle:
   user list                    Konten anzeigen
   user add <name> [--admin]    Konto anlegen, zeigt ein neues Passwort
-  user role <name> admin|user  Rolle ändern
+  user role <name> <rolle>     Rolle ändern: admin, contributor oder user
   user reset <name>            neues Passwort, meldet alle Geräte ab
   user remove <name> --ja      Konto samt Spielständen löschen
   games                        Spiele und Versionen anzeigen
@@ -17,7 +18,7 @@ const HELP = `Befehle:
 
 const [a, b, c, d] = process.argv.slice(2);
 dropRoot();
-const db = openDb(DATA), store = new GameStore(loadGames(), DATA);
+const db = openDb(DATA), store = new GameStore(mergeGames(loadGames(), db.games()).games, DATA);
 const fail = m => { console.error(m); process.exitCode = 1; };
 
 if (a === 'user' && b === 'list') for (const u of db.users()) console.log(`${u.name} (${u.role}${u.self ? ', selbst registriert' : ''})`);

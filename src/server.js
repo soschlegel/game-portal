@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { BACKUPS, BACKUP_DAYS, DATA, PORT, PULL_MINUTES, REGISTRATION, ROOT, dropRoot, loadGames } from './config.js';
 import { InputError, SESSION_MS, newPassword, openDb, restoreBackup } from './db.js';
 import { GameStore } from './games.js';
+import { cleanCover, cleanEntry, cleanGame, cleanRepo, checkGame, mergeGames } from './catalog.js';
 
 const COOKIE = 'games_session';
 const MAX_BODY = 8e6;
@@ -20,16 +21,23 @@ const TYPES = {
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-export function createPortal({ games, store, db, registration = true, backupError = () => '' }) {
-  const byId = new Map(games.map(g => [g.id, g]));
+export function createPortal({ games: fixed, store, db, registration = true, backupError = () => '' }) {
   const pub = join(ROOT, 'public');
   const pubFiles = new Set(readdirSync(pub, { recursive: true, withFileTypes: true })
     .filter(f => f.isFile()).map(f => join(f.parentPath, f.name).slice(pub.length)));
   // Kennung dieses Portal-Stands: offene Seiten und der Service Worker merken daran, dass es ein Update gibt
-  const hash = createHash('sha1').update(JSON.stringify(games));
-  for (const f of [...pubFiles].sort()) hash.update(f).update(readFileSync(join(pub, f)));
-  const build = hash.digest('hex').slice(0, 12);
+  const pubHash = createHash('sha1');
+  for (const f of [...pubFiles].sort()) pubHash.update(f).update(readFileSync(join(pub, f)));
   const cache = new Map(); // fertige Antworten, damit nicht jedes Mal neu gepackt wird
+  let games, byId, problems, build;
+  function refresh() {
+    ({ games, problems } = mergeGames(fixed, db.games()));
+    byId = new Map(games.map(g => [g.id, g]));
+    build = pubHash.copy().update(JSON.stringify(games)).digest('hex').slice(0, 12);
+    store.setGames(games);
+    cache.clear();
+  }
+  refresh();
   const fails = new Map(), signups = new Map(); // Versuche je Absender: Anmelden und Registrieren
 
   function sendFile(req, res, key, type, make) {
@@ -125,6 +133,64 @@ export function createPortal({ games, store, db, registration = true, backupErro
       if (!u || !await db.setPassword(id, password, id === user.id ? token : '')) throw new HttpError(404, 'Dieses Konto gibt es nicht mehr');
       return json(res, { name: u.name, password });
     }
+    const rid = Number(/^\/api\/users\/(\d+)\/role$/.exec(path)?.[1]);
+    if (rid && req.method === 'POST') {
+      const { role } = await body(req), u = db.getUser(rid);
+      // So bleibt immer mindestens ein Admin übrig, auch wenn sich zwei gleichzeitig herabstufen
+      if (rid === user.id) throw new HttpError(400, 'Die eigene Rolle kann nur ein anderer Admin ändern.');
+      if (db.getUser(user.id)?.role !== 'admin') throw new HttpError(403, 'Nur für Admins');
+      if (!u) throw new HttpError(404, 'Dieses Konto gibt es nicht mehr');
+      db.setRole(rid, role);
+      return json(res, { name: u.name, role });
+    }
+    throw new HttpError(404, 'Nicht gefunden');
+  }
+
+  // Spiele eintragen und ändern. Die aus games.json sind hier nur zu sehen.
+  async function manage(req, res, path, user) {
+    const m = req.method;
+    if (!user) throw new HttpError(401, 'Bitte anmelden');
+    if (user.role !== 'admin' && user.role !== 'contributor') throw new HttpError(403, 'Nur für Contributor und Admins');
+    if (path === '/api/manage/check' && m === 'POST') {
+      const b = await body(req), repo = cleanRepo(b.repo), entry = cleanEntry(b.entry);
+      const id = repo.split('/').pop().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      return json(res, { repo, entry, id, ...await store.inspect(repo, entry) });
+    }
+    if (path === '/api/manage/games' && m === 'GET') {
+      const info = g => ({ ready: !!store.current(g.id), error: store.errors.get(g.id) || '' });
+      return json(res, [...fixed.map(g => ({ ...g, fixed: true, ...info(g) })),
+        ...db.games().map(g => ({ ...g, ...(problems.has(g.id) ? { problem: problems.get(g.id) } : info(g)) }))]);
+    }
+    const [, sub] = /^\/api\/manage\/games(?:\/([^/]+))?$/.exec(path) || [];
+    const old = sub && db.games().find(g => g.id === sub);
+    if (sub && !old) throw new HttpError(404, byId.has(sub) ? 'Dieses Spiel steht in games.json und lässt sich nur dort ändern.' : 'Dieses Spiel gibt es nicht mehr');
+    if (sub ? m === 'PUT' : path === '/api/manage/games' && m === 'POST') {
+      const b = await body(req), g = cleanGame(sub || b.id, b), cover = b.cover ? cleanCover(b.cover) : null;
+      const check = () => {
+        checkGame(g, mergeGames(fixed, db.games().filter(x => x.id !== sub)).games);
+        if (sub && db.hasSaves(sub) && (g.saveKeys[0] !== old.saveKeys[0] || old.saveKeys.some(k => !g.saveKeys.includes(k))))
+          throw new HttpError(400, 'Es gibt schon Spielstände. Vorhandene Schlüssel müssen bleiben, der erste an erster Stelle. Neue kannst du ergänzen.');
+      };
+      check();
+      if (!old || old.repo !== g.repo || old.entry !== g.entry) {
+        await store.inspect(g.repo, g.entry);
+        // Das Abholen dauert: inzwischen kann jemand anderes etwas eingetragen oder entfernt haben
+        check();
+        if (sub && !db.games().some(x => x.id === sub)) throw new HttpError(404, 'Dieses Spiel gibt es nicht mehr');
+      }
+      db.saveGame(g, cover, user.name);
+      refresh();
+      await store.running.get(g.id)?.catch(() => {}); // holt vielleicht noch von der alten Adresse
+      await store.update(g.id);
+      return json(res, { id: g.id, title: g.title, ready: !!store.current(g.id) }, sub ? 200 : 201);
+    }
+    if (sub && m === 'DELETE') {
+      // Die Spielstände bleiben in der Datenbank: wird das Spiel wieder eingetragen, sind sie da
+      db.removeGame(sub);
+      refresh();
+      await store.remove(sub);
+      return json(res, { title: old.title });
+    }
     throw new HttpError(404, 'Nicht gefunden');
   }
 
@@ -162,6 +228,7 @@ export function createPortal({ games, store, db, registration = true, backupErro
     if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
 
     if (path === '/api/users' || path.startsWith('/api/users/')) return users(req, res, path, user, token);
+    if (path.startsWith('/api/manage/')) return manage(req, res, path, user);
     if (!path.startsWith('/api/saves')) throw new HttpError(404, 'Nicht gefunden');
     if (!user) throw new HttpError(401, 'Bitte anmelden');
     if (path === '/api/saves' && m === 'GET') {
@@ -212,6 +279,13 @@ export function createPortal({ games, store, db, registration = true, backupErro
 
       const p = path === '/' ? '/index.html' : path;
       if (pubFiles.has(p)) return sendFile(req, res, p, TYPES[extname(p)] || 'application/octet-stream', () => pubFile(p));
+
+      const [, cid, ct] = /^\/covers\/spiel\/([^/]+)\/(\d+)$/.exec(path) || [];
+      if (cid) {
+        const c = db.gameCover(cid, Number(ct));
+        if (!c) throw new HttpError(404, 'Nicht gefunden');
+        return sendFile(req, res, path, c.type, () => Buffer.from(c.cover));
+      }
 
       const [, id, rest] = /^\/([^/]+)(?:\/(.*))?$/s.exec(path) || [];
       const g = byId.get(id);

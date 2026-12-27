@@ -33,7 +33,7 @@ function stateText(g) {
 }
 function render() {
   $('#account').replaceChildren(...(user
-    ? [el('span', { textContent: user.name }), ...(expired ? [el('button', { className: 'main', textContent: 'Neu anmelden', onclick: openLogin })] : [...(user.role === 'admin' && online ? [el('button', { className: 'quiet', textContent: 'Benutzer', onclick: openUsers })] : []), el('button', { className: 'quiet', textContent: 'Abmelden', onclick: logout })])]
+    ? [el('span', { textContent: user.name }), ...(expired ? [el('button', { className: 'main', textContent: 'Neu anmelden', onclick: openLogin })] : [...(['admin', 'contributor'].includes(user.role) && online ? [el('button', { className: 'quiet', textContent: 'Spiele verwalten', onclick: openManage })] : []), ...(user.role === 'admin' && online ? [el('button', { className: 'quiet', textContent: 'Benutzer', onclick: openUsers })] : []), el('button', { className: 'quiet', textContent: 'Abmelden', onclick: logout })])]
     : [el('button', { className: 'main', textContent: 'Anmelden', onclick: openLogin })]));
   const note = !online ? 'Du bist offline. Spielen geht trotzdem, gespeichert wird später.'
     : expired ? 'Deine Anmeldung ist abgelaufen. Melde dich neu an, damit deine Stände wieder hochgeladen werden.'
@@ -151,20 +151,35 @@ async function openHistory(g) {
   } catch (x) { fail(x); }
 }
 /* ---------- Benutzer (nur Admins, der Server prüft das selbst) ---------- */
+const ROLES = { user: 'User', contributor: 'Contributor', admin: 'Admin' };
 const usersErr = x => { const e = $('#users > .err'); e.textContent = x ? (x.status ? x.message : 'Keine Verbindung zum Server.') : ''; e.hidden = !x; };
 function showSecret(text, password) {
   $('#secret').replaceChildren(text + ' Passwort: ', el('b', { textContent: password }), '. Es wird nur jetzt angezeigt.');
   $('#secret').hidden = false; $('#users').scrollTop = 0;
 }
+function roleSelect(u) {
+  const s = el('select', { ariaLabel: `Rolle von ${u.name}`, disabled: u.id === user.id, title: u.id === user.id ? 'Die eigene Rolle kann nur ein anderer Admin ändern' : '' },
+    ...Object.entries(ROLES).map(([value, textContent]) => el('option', { value, textContent, selected: value === u.role })));
+  s.onchange = async () => {
+    usersErr(); $('#secret').hidden = true; s.disabled = true;
+    try {
+      const r = await api(`/users/${u.id}/role`, { method: 'POST', body: { role: s.value } });
+      u.role = r.role;
+      $('#secret').textContent = `${r.name} ist jetzt ${ROLES[r.role]}.`; $('#secret').hidden = false;
+    } catch (x) { usersErr(x); s.value = u.role; }
+    s.disabled = false;
+  };
+  return s;
+}
 async function listUsers() {
   const list = await api('/users');
   $('#users ul').replaceChildren(...list.map(u => el('li', {},
-    el('div', { textContent: u.name }, el('small', { textContent: (u.role === 'admin' ? 'Admin' : 'User') + (u.self ? ', selbst registriert' : '') })),
-    el('button', { className: 'quiet', textContent: 'Passwort', ariaLabel: `Passwort von ${u.name} zurücksetzen`, onclick: () => {
+    el('div', { textContent: u.name }, el('small', { textContent: [u.id === user.id && 'Das bist du', u.self && 'selbst registriert'].filter(Boolean).join(', ') })),
+    el('div', { className: 'acts' }, roleSelect(u), el('button', { className: 'quiet', textContent: 'Passwort', ariaLabel: `Passwort von ${u.name} zurücksetzen`, onclick: () => {
       const f = $('#pass'); f.reset(); usersErr(); $('#secret').hidden = true;
       f.querySelector('h3').textContent = `Passwort für ${u.name}`;
       f.dataset.id = u.id; f.hidden = false; $('#add').hidden = true; f.password.focus();
-    } }))));
+    } })))));
 }
 function closePass() { $('#pass').hidden = true; $('#add').hidden = false; }
 async function openUsers() {
@@ -187,6 +202,104 @@ for (const [id, send, text] of [
   } catch (x) { usersErr(x); }
   b.disabled = false;
 });
+/* ---------- Spiele verwalten (Contributor und Admins, der Server prüft das selbst) ---------- */
+let editing = null, cover = null; // gerade bearbeitetes Spiel (null = neues), neu gewähltes Titelbild
+const showErr = (sel, x) => { const e = $(sel); e.textContent = x ? (x.status || x.own ? x.message : 'Keine Verbindung zum Server.') : ''; e.hidden = !x; };
+const lines = v => v.split('\n').map(s => s.trim()).filter(Boolean);
+async function listGames() {
+  const list = await api('/manage/games');
+  $('#manage ul').replaceChildren(...list.map(g => {
+    const bad = g.problem ? `Nicht aktiv: ${g.problem}` : g.error ? `Letztes Abholen fehlgeschlagen: ${g.error.split('\n')[0]}` : '';
+    return el('li', {},
+      el('div', { textContent: g.title }, el('small', { textContent: g.fixed ? 'Fest eingebaut (games.json)' : `Eingetragen von ${g.by}` }), ...(bad ? [el('small', { className: 'bad', textContent: bad })] : [])),
+      ...(g.fixed ? [] : [el('button', { className: 'quiet', textContent: 'Bearbeiten', ariaLabel: `${g.title} bearbeiten`, onclick: () => openGame(g) })]));
+  }));
+}
+async function openManage(done) {
+  const d = $('#manage'), p = d.querySelector('.done');
+  showErr('#manage > .err'); p.hidden = typeof done !== 'string'; p.textContent = p.hidden ? '' : done;
+  if (!d.open) { $('#manage ul').replaceChildren(); d.showModal(); }
+  try { await listGames(); } catch (x) { showErr('#manage > .err', x); }
+}
+function showCover(src) { const i = $('#cover-view'); i.hidden = !src; if (src) i.src = src; else i.removeAttribute('src'); }
+function openGame(g) {
+  const f = $('#game form'), hint = $('#game .hint');
+  editing = g; cover = null; f.reset(); showErr('#game .err'); hint.hidden = true;
+  $('#game-t').textContent = g ? `${g.title} bearbeiten` : 'Neues Spiel';
+  $('#game-rest').hidden = !g; f.querySelector('[type=submit]').hidden = !g; $('#remove-game').hidden = !g;
+  f.querySelector('details').open = false;
+  f.elements.id.disabled = !!g;
+  f.elements.id.nextElementSibling.textContent = g ? 'Lässt sich nicht mehr ändern, daran hängen die Spielstände.' : `${location.host}/…/, lässt sich später nicht mehr ändern.`;
+  if (g) {
+    for (const k of ['repo', 'title', 'text', 'id', 'entry']) f.elements[k].value = g[k];
+    for (const k of ['saveKeys', 'lockKeys']) f.elements[k].value = g[k].join('\n');
+  }
+  showCover(g && g.cover);
+  $('#manage').close(); $('#game').showModal();
+}
+$('#new-game').onclick = () => openGame(null);
+// Sperrt das Formular, solange der Server das Repo abholt
+async function busy(button, text, fn) {
+  const all = [...$('#game').querySelectorAll('button')], was = button.textContent;
+  all.forEach(b => b.disabled = true); button.textContent = text; showErr('#game .err');
+  try { await fn(); } catch (x) { showErr('#game .err', x); }
+  all.forEach(b => b.disabled = false); button.textContent = was;
+}
+$('#check').onclick = e => busy(e.target, 'Wird geprüft …', async () => {
+  const f = $('#game form'), x = f.elements, hint = $('#game .hint');
+  hint.hidden = true;
+  if (!x.repo.reportValidity()) return;
+  let r;
+  try { r = await api('/manage/check', { method: 'POST', body: { repo: x.repo.value, entry: x.entry.value } }); }
+  catch (err) {
+    // Heißt die Startdatei anders, muss das Feld dafür erreichbar sein
+    if (err.status === 400 && /Startdatei/.test(err.message)) { $('#game-rest').hidden = false; f.querySelector('details').open = true; }
+    throw err;
+  }
+  // Schon Ausgefülltes bleibt stehen
+  const fill = (k, v) => { if (!x[k].value.trim()) x[k].value = v; };
+  x.repo.value = r.repo; fill('title', r.title); fill('id', r.id); fill('entry', r.entry);
+  fill('saveKeys', r.saveKeys.join('\n')); fill('lockKeys', r.lockKeys.join('\n'));
+  hint.textContent = 'Das Spiel ist abrufbar. ' + (!r.saveKeys.length ? 'Unter welchem Schlüssel es speichert, war nicht zu erkennen. Bitte unten eintragen, sonst fehlen die Spielstände auf dem Server.'
+    : r.complete ? 'Bitte prüfe unten die gefundenen Schlüssel.' : 'Bitte prüfe unten die Schlüssel, es sind vielleicht nicht alle gefunden worden.');
+  hint.hidden = false; $('#game-rest').hidden = false; f.querySelector('[type=submit]').hidden = false;
+});
+// Schon im Browser verkleinern, Handyfotos wären sonst zu groß
+$('#game [name=cover]').onchange = async e => {
+  const file = e.target.files[0];
+  cover = null; showErr('#game .err');
+  if (!file) return showCover(editing && editing.cover);
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const c = el('canvas', { width: 1280, height: 800 }), s = Math.max(1280 / img.naturalWidth, 800 / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#0e1b16'; ctx.fillRect(0, 0, 1280, 800); ctx.drawImage(img, (1280 - w) / 2, (800 - h) / 2, w, h);
+    cover = c.toDataURL('image/jpeg', .86); showCover(cover);
+  } catch { e.target.value = ''; showCover(editing && editing.cover); showErr('#game .err', { own: true, message: 'Dieses Bild lässt sich nicht öffnen.' }); }
+  URL.revokeObjectURL(url);
+};
+$('#game form').addEventListener('submit', e => {
+  e.preventDefault();
+  const x = e.target.elements, send = e.target.querySelector('[type=submit]');
+  if (send.hidden) return $('#check').click(); // Enter im ersten Schritt
+  busy(send, 'Wird gespeichert …', async () => {
+    const r = await api('/manage/games' + (editing ? '/' + editing.id : ''), { method: editing ? 'PUT' : 'POST', body: {
+      id: x.id.value, title: x.title.value, text: x.text.value, repo: x.repo.value, entry: x.entry.value, saveKeys: lines(x.saveKeys.value), lockKeys: lines(x.lockKeys.value), ...(cover && { cover }) } });
+    $('#game').close();
+    await openManage(r.ready ? `„${r.title}“ ist gespeichert und spielbar.` : `„${r.title}“ ist gespeichert und wird noch geholt.`);
+    load();
+  });
+});
+$('#remove-game').onclick = e => {
+  if (!confirm(`„${editing.title}“ für alle aus dem Portal entfernen? Die Spielstände bleiben auf dem Server und sind wieder da, wenn du das Spiel mit derselben Adresse neu einträgst.`)) return;
+  busy(e.target, 'Wird entfernt …', async () => {
+    const r = await api('/manage/games/' + editing.id, { method: 'DELETE' });
+    $('#game').close();
+    await openManage(`„${r.title}“ ist entfernt.`);
+    load();
+  });
+};
 /* ---------- Als App installieren ---------- */
 const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const standalone = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;

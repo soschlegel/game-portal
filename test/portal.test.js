@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, restoreBackup } from '../src/db.js';
+import { findKeys, mergeGames } from '../src/catalog.js';
 import { GameStore } from '../src/games.js';
 import { createPortal } from '../src/server.js';
 
@@ -125,6 +126,86 @@ test('Rollen: nur Admins verwalten Konten, Zurücksetzen meldet ab', async () =>
   assert.equal((await call('GET', '/api/users', chef)).status, 200);
   db.setRole(chef.uid, 'user');
   assert.equal((await call('GET', '/api/users', chef)).status, 403);
+});
+test('Rolle ändern: nur Admins, nie die eigene, wirkt sofort', async () => {
+  await db.addUser('Rolf', 'geheim-rolf', 'admin');
+  const rolf = await login('Rolf'), ben = await login('Ben');
+  const role = (who, id, r) => call('POST', `/api/users/${id}/role`, { ...who, body: { role: r } });
+  assert.equal((await role(ben, ben.uid, 'admin')).status, 403);
+  assert.equal((await call('GET', '/api/manage/games', ben)).status, 403);
+  assert.deepEqual((await role(rolf, ben.uid, 'contributor')).body, { name: 'Ben', role: 'contributor' });
+  assert.equal((await call('GET', '/api/me', ben)).body.user.role, 'contributor');
+  assert.equal((await call('GET', '/api/manage/games', ben)).status, 200);
+  assert.equal((await call('GET', '/api/users', ben)).status, 403);
+  assert.equal((await role(rolf, ben.uid, 'boss')).status, 400);
+  assert.equal((await role(rolf, rolf.uid, 'user')).status, 400);
+  assert.equal((await role(rolf, 9999, 'user')).status, 404);
+  await role(rolf, ben.uid, 'user');
+  assert.equal((await call('GET', '/api/manage/games', ben)).status, 403);
+});
+test('Spiele über die Oberfläche: prüfen, eintragen, ändern, entfernen', async () => {
+  // GitHub-Adressen landen im Test bei örtlichen Repos
+  const hub = join(dir, 'hub'), neu = join(hub, 'wer', 'Neues-Spiel'), g2 = (...a) => execFileSync('git', ['-C', neu, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a]);
+  mkdirSync(neu, { recursive: true }); g2('init', '-q');
+  writeFileSync(join(neu, 'index.html'), '<!DOCTYPE html><html><head><title>Neues &amp; Spiel</title></head><body><script src="a.js"></script></body></html>');
+  writeFileSync(join(neu, 'a.js'), "const KEY='neu_save';localStorage.setItem(KEY,'1');localStorage.setItem(KEY+'_mem','1');localStorage.setItem('neu_lock','1')");
+  g2('add', '-A'); g2('commit', '-qm', 'x');
+  Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${hub}/.insteadOf`, GIT_CONFIG_VALUE_0: 'https://github.com/' });
+  await db.addUser('Conny', 'geheim-conny', 'contributor');
+  const c = await login('Conny'), anna = { cookie: 'games_session=' + db.newSession(db.findUser('Anna').id) };
+  const M = '/api/manage/games', repo = 'https://github.com/wer/Neues-Spiel', png = 'data:image/png;base64,iVBORw0KGgo=';
+  const add = (b, who = c) => call('POST', M, { ...who, body: { id: 'neu', title: 'Neu', repo, saveKeys: ['neu_save'], ...b } });
+
+  const chk = await call('POST', '/api/manage/check', { ...c, body: { repo: 'github.com/wer/Neues-Spiel.git' } });
+  assert.deepEqual(chk.body, { repo, entry: 'index.html', id: 'neues-spiel', title: 'Neues & Spiel', saveKeys: ['neu_save', 'neu_save_mem'], lockKeys: ['neu_lock'], complete: true });
+  assert.equal((await call('POST', '/api/manage/check', { ...anna, body: { repo } })).status, 403);
+  assert.equal((await add({}, anna)).status, 403);
+  assert.equal((await add({}, {})).status, 401);
+  for (const [b, msg] of [[{ repo: 'file:///etc' }, /GitHub/], [{ repo: 'https://example.com/a/b' }, /GitHub/], [{ repo: 'https://github.com/wer/fehlt' }, /nicht abholen/], [{ entry: 'spiel.html' }, /index\.html/], [{ entry: '../x.html' }, /Startdatei/],
+    [{ id: 'spiel' }, /vergeben/], [{ id: 'api' }, /vergeben/], [{ id: '../x' }, /ungültig/], [{ saveKeys: ['s1'] }, /benutzt schon Spiel/], [{ lockKeys: ['s2'] }, /benutzt schon Spiel/], [{ saveKeys: [] }, /mindestens einen/],
+    [{ saveKeys: ['portal_user'] }, /nicht erlaubt/], [{ cover: 'data:image/png;base64,PHN2Zz4=' }, /Titelbild/], [{ cover: 'data:image/svg+xml;base64,PHN2Zz4=' }, /Titelbild/]]) {
+    const r = await add(b);
+    assert.equal(r.status, 400, JSON.stringify(b)); assert.match(r.body.error, msg);
+  }
+  const before = (await call('GET', '/api/me')).body.build;
+  assert.deepEqual((await add({ cover: png })).body, { id: 'neu', title: 'Neu', ready: true });
+  assert.notEqual((await call('GET', '/api/me')).body.build, before);
+  assert.match(await (await fetch(url + '/neu/')).text(), /__PORTAL_GAME=.*neu_save/);
+  assert.ok((await (await fetch(url + '/manifest.webmanifest')).json()).shortcuts.some(s => s.url === '/neu/'));
+  const img = (await call('GET', '/api/games')).body.find(g => g.id === 'neu').cover, r = await fetch(url + img);
+  assert.deepEqual([r.status, r.headers.get('content-type')], [200, 'image/png']); await r.arrayBuffer();
+
+  const S = '/api/saves/neu', id = db.findUser('Conny').id;
+  assert.equal((await call('PUT', S, { ...c, uid: id, body: { base: 0, data: { neu_save: 'X' } } })).status, 200);
+  const put = b => call('PUT', M + '/neu', { ...c, body: { title: 'Neuer', repo, saveKeys: ['neu_save'], ...b } });
+  assert.equal((await put({ saveKeys: ['anders'] })).status, 400);
+  assert.equal((await put({ saveKeys: ['neu_save', 'neu_save_mem'] })).status, 200);
+  const now = (await call('GET', M, c)).body.find(g => g.id === 'neu');
+  assert.deepEqual([now.title, now.by, now.cover, now.ready, now.error], ['Neuer', 'Conny', img, true, '']);
+  assert.equal((await call('PUT', M + '/spiel', { ...c, body: {} })).status, 404);
+  assert.equal((await call('DELETE', M + '/spiel', c)).status, 404);
+
+  // Überlebt einen Neustart; steht dasselbe Spiel später in games.json, gilt das dort und nichts stürzt ab
+  const { games: all } = mergeGames(games, db.games());
+  assert.deepEqual(all.map(g => g.id), ['spiel', 'neu']);
+  const m = mergeGames([...games, { ...games[0], id: 'neu', saveKeys: ['x'] }], db.games());
+  assert.ok(m.games.length === 2 && m.problems.has('neu'));
+
+  assert.equal((await call('DELETE', M + '/neu', c)).status, 200);
+  assert.equal((await fetch(url + '/neu/')).status, 404);
+  assert.equal(existsSync(join(dir, 'data', 'games', 'neu')), false);
+  assert.equal((await add({})).status, 201);
+  assert.equal((await call('GET', S, { ...c, uid: id })).body.data.neu_save, 'X');
+  await call('DELETE', M + '/neu', c);
+});
+test('Schlüssel im Quelltext erkennen', () => {
+  const f = s => { const { saveKeys, complete } = findKeys(s); return [saveKeys, complete]; };
+  assert.deepEqual(f("const S={KEY:'a_save'};localStorage.setItem(S.KEY,x);localStorage.setItem(`${S.KEY}_2`,x)"), [['a_save', 'a_save_2'], true]);
+  assert.deepEqual(f("localStorage.setItem('ton','1');localStorage.setItem('mein_save',x)"), [['mein_save', 'ton'], true]);
+  assert.deepEqual(f("const w=(k,v)=>localStorage.setItem(k,v)"), [[], false]);
+  assert.deepEqual(f("k='a';k='b';localStorage.setItem(k,1);sessionStorage.setItem('s',1)"), [[], false]);
+  assert.deepEqual(f("localStorage.setItem('a',1);localStorage.punkte=3"), [['a'], false]);
+  assert.deepEqual(f("localStorage.setItem(key(1),1)"), [[], false]);
 });
 test('Selbst registrieren: sofort angemeldet, immer User, mit Bremse', async () => {
   const reg = (body, o) => call('POST', '/api/register', { ip: '2.2.2.2', body, ...o });
