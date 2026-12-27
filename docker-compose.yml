@@ -7,6 +7,7 @@ services:
       TZ: Europe/Berlin
       ADMIN_USER: ${ADMIN_USER:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      REGISTRATION: ${REGISTRATION:-on}
       BACKUP_DIR: /backups
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       PULL_MINUTES: ${PULL_MINUTES:-5}

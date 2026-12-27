@@ -126,10 +126,43 @@ test('Rollen: nur Admins verwalten Konten, Zurücksetzen meldet ab', async () =>
   db.setRole(chef.uid, 'user');
   assert.equal((await call('GET', '/api/users', chef)).status, 403);
 });
+test('Selbst registrieren: sofort angemeldet, immer User, mit Bremse', async () => {
+  const reg = (body, o) => call('POST', '/api/register', { ip: '2.2.2.2', body, ...o });
+  const r = await reg({ name: ' Emil ', password: 'geheim-emil', role: 'admin' });
+  assert.equal(r.status, 201);
+  assert.match(r.raw, /HttpOnly; Secure; SameSite=Lax/);
+  assert.deepEqual([r.body.user.name, r.body.user.role], ['Emil', 'user']);
+  assert.equal((await call('GET', P, { cookie: r.cookie, uid: r.body.user.id })).body.rev, 0);
+  assert.equal((await call('GET', '/api/users', { cookie: r.cookie })).status, 403);
+  assert.equal((await login('Emil')).uid, r.body.user.id);
+  assert.equal((await reg({ name: 'emil', password: 'uebernommen' })).status, 400);
+  assert.equal((await reg({ name: 'Fritz', password: 'kurz' })).status, 400);
+  assert.equal((await reg({ name: 'Fritz' })).status, 400);
+  assert.equal((await reg({ name: 'Fritz', password: 'geheim-fritz' }, { portal: '' })).status, 403);
+  // Ein selbst registrierter Name wird beim Start nicht zum Admin
+  await assert.rejects(db.ensureAdmin('Emil', 'geheim-emil'), /selbst registriert/);
+  assert.equal(db.findUser('Emil').role, 'user');
+  for (let i = 0; i < 6; i++) await reg({ name: 'emil', password: 'uebernommen' });
+  assert.equal((await reg({ name: 'Fritz', password: 'geheim-fritz' })).status, 429);
+  // Tagesgrenze über alle Absender
+  for (let i = db.registeredSince(0); i < 30; i++) db.raw.prepare("INSERT INTO users(name,pass,created,self) VALUES(?,'',?,1)").run('voll' + i, Date.now());
+  assert.equal((await reg({ name: 'Fritz', password: 'geheim-fritz' }, { ip: '3.3.3.3' })).status, 429);
+  db.raw.exec("DELETE FROM users WHERE name LIKE 'voll%'");
+});
+test('Registrierung lässt sich ausschalten', async () => {
+  const s = createPortal({ games, store, db, registration: false });
+  await new Promise(r => s.listen(0, r));
+  const u = 'http://127.0.0.1:' + s.address().port;
+  assert.equal((await (await fetch(u + '/api/me')).json()).registration, false);
+  const r = await fetch(u + '/api/register', { method: 'POST', headers: { 'x-portal': '1', 'content-type': 'application/json' }, body: '{"name":"Gast","password":"geheim-gast"}' });
+  assert.equal(r.status, 403); await r.text();
+  assert.equal(db.findUser('Gast'), null);
+  s.close(); s.closeAllConnections();
+});
 test('Datenbank ohne Rollen wird übernommen', async () => {
   const d = join(dir, 'alt'), old = openDb(d);
   await old.addUser('Anna', 'geheim-anna');
-  old.raw.exec('ALTER TABLE users DROP COLUMN role'); old.close();
+  old.raw.exec('ALTER TABLE users DROP COLUMN role; ALTER TABLE users DROP COLUMN self'); old.close();
   const now = openDb(d);
   assert.equal(now.findUser('Anna').role, 'user');
   assert.equal(await now.ensureAdmin('anna', ''), 'zum Admin gemacht');

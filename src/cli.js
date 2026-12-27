@@ -20,7 +20,7 @@ dropRoot();
 const db = openDb(DATA), store = new GameStore(loadGames(), DATA);
 const fail = m => { console.error(m); process.exitCode = 1; };
 
-if (a === 'user' && b === 'list') for (const u of db.users()) console.log(`${u.name} (${u.role})`);
+if (a === 'user' && b === 'list') for (const u of db.users()) console.log(`${u.name} (${u.role}${u.self ? ', selbst registriert' : ''})`);
 else if (a === 'user' && b === 'add' && c) {
   const p = newPassword();
   try { console.log(`Konto "${await db.addUser(c, p, d === '--admin' ? 'admin' : 'user')}" angelegt. Passwort: ${p}`); }

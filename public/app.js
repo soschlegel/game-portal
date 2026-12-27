@@ -5,7 +5,7 @@ const parse = (s, d) => { try { return JSON.parse(s) ?? d; } catch { return d; }
 const when = t => new Date(t).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
 
-let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false, backupError = '', cached = null;
+let user = parse(store.get('portal_user'), null), games = [], saves = {}, online = true, expired = false, registration = false, backupError = '', cached = null;
 
 async function api(path, opt = {}) {
   const r = await fetch('/api' + path, {
@@ -90,7 +90,7 @@ async function load() {
   try { games = await api('/games'); } catch { games = games.length ? games : []; }
   try {
     const info = await api('/me'), me = info.user;
-    backupError = info.backupError || '';
+    backupError = info.backupError || ''; registration = !!info.registration;
     online = true;
     if (updated(info.build)) return;
     // Eine abgelaufene Anmeldung ist kein Abmelden: der Stand auf dem Gerät bleibt dieser Person
@@ -103,14 +103,23 @@ async function load() {
   render();
 }
 
-function openLogin() { const d = $('#login'); d.querySelector('.err').hidden = true; if (user) d.querySelector('[name=name]').value = user.name; d.showModal(); }
-$('#login form').addEventListener('submit', async e => {
+function openLogin() {
+  const d = $('#login');
+  d.querySelector('.err').hidden = true; d.querySelector('.switch').hidden = !registration;
+  if (user) d.querySelector('[name=name]').value = user.name;
+  d.showModal();
+}
+$('#login .link').onclick = () => { $('#login').close(); $('#register form').reset(); $('#register .err').hidden = true; $('#register').showModal(); };
+$('#register .link').onclick = () => { $('#register').close(); openLogin(); };
+for (const [id, path] of [['#login', '/login'], ['#register', '/register']]) $(id + ' form').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, err = f.querySelector('.err'), b = f.querySelector('[type=submit]');
-  err.hidden = true; b.disabled = true;
+  err.hidden = true;
+  if (f.repeat && f.repeat.value !== f.password.value) { err.textContent = 'Die beiden Passwörter sind nicht gleich.'; err.hidden = false; return; }
+  b.disabled = true;
   try {
-    setUser((await api('/login', { method: 'POST', body: { name: f.name.value, password: f.password.value } })).user);
-    f.reset(); $('#login').close();
+    setUser((await api(path, { method: 'POST', body: { name: f.name.value, password: f.password.value } })).user);
+    f.reset(); $(id).close();
     await load();
   } catch (x) { err.textContent = x.status ? x.message : 'Keine Verbindung zum Server.'; err.hidden = false; }
   b.disabled = false;
@@ -150,7 +159,7 @@ function showSecret(text, password) {
 async function listUsers() {
   const list = await api('/users');
   $('#users ul').replaceChildren(...list.map(u => el('li', {},
-    el('div', { textContent: u.name }, el('small', { textContent: u.role === 'admin' ? 'Admin' : 'User' })),
+    el('div', { textContent: u.name }, el('small', { textContent: (u.role === 'admin' ? 'Admin' : 'User') + (u.self ? ', selbst registriert' : '') })),
     el('button', { className: 'quiet', textContent: 'Passwort', ariaLabel: `Passwort von ${u.name} zurücksetzen`, onclick: () => {
       const f = $('#pass'); f.reset(); usersErr(); $('#secret').hidden = true;
       f.querySelector('h3').textContent = `Passwort für ${u.name}`;

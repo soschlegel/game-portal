@@ -3,12 +3,13 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { BACKUPS, BACKUP_DAYS, DATA, PORT, PULL_MINUTES, ROOT, dropRoot, loadGames } from './config.js';
+import { BACKUPS, BACKUP_DAYS, DATA, PORT, PULL_MINUTES, REGISTRATION, ROOT, dropRoot, loadGames } from './config.js';
 import { InputError, SESSION_MS, newPassword, openDb, restoreBackup } from './db.js';
 import { GameStore } from './games.js';
 
 const COOKIE = 'games_session';
 const MAX_BODY = 8e6;
+const REGISTER_PER_DAY = 30; // neue Konten am Tag insgesamt, das Portal steht offen im Internet
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -19,7 +20,7 @@ const TYPES = {
 
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-export function createPortal({ games, store, db, backupError = () => '' }) {
+export function createPortal({ games, store, db, registration = true, backupError = () => '' }) {
   const byId = new Map(games.map(g => [g.id, g]));
   const pub = join(ROOT, 'public');
   const pubFiles = new Set(readdirSync(pub, { recursive: true, withFileTypes: true })
@@ -29,7 +30,7 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
   for (const f of [...pubFiles].sort()) hash.update(f).update(readFileSync(join(pub, f)));
   const build = hash.digest('hex').slice(0, 12);
   const cache = new Map(); // fertige Antworten, damit nicht jedes Mal neu gepackt wird
-  const fails = new Map(); // Fehlversuche je Absender
+  const fails = new Map(), signups = new Map(); // Versuche je Absender: Anmelden und Registrieren
 
   function sendFile(req, res, key, type, make) {
     let c = cache.get(key);
@@ -100,6 +101,16 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
     return JSON.stringify(out);
   }
 
+  // Zählt einen Versuch und bremst, wenn es zu viele werden. Gibt den Absender zurück.
+  function attempt(map, req, max, minutes, msg) {
+    const ip = (req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress, now = Date.now();
+    for (const [k, f] of map) if (f.until < now) map.delete(k);
+    const f = map.get(ip) || { n: 0, until: 0 };
+    if (f.n >= max) throw new HttpError(429, msg);
+    f.n++; f.until = now + minutes * 60e3; map.set(ip, f);
+    return ip;
+  }
+
   async function users(req, res, path, user, token) {
     if (!user) throw new HttpError(401, 'Bitte anmelden');
     if (user.role !== 'admin') throw new HttpError(403, 'Nur für Admins');
@@ -127,22 +138,27 @@ export function createPortal({ games, store, db, backupError = () => '' }) {
       return json(res, games.map(g => ({ id: g.id, title: g.title, text: g.text || '', cover: g.cover || '', saveKeys: g.saveKeys, ready: !!store.current(g.id) })));
     if (path === '/api/login' && m === 'POST') {
       const b = await body(req);
-      const ip = (req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress;
-      const now = Date.now();
-      for (const [k, f] of fails) if (f.until < now) fails.delete(k);
-      const f = fails.get(ip) || { n: 0, until: 0 };
-      if (f.n >= 10) throw new HttpError(429, 'Zu viele Versuche. Bitte in 15 Minuten noch einmal.');
-      f.n++; f.until = now + 15 * 60e3; fails.set(ip, f);
+      const ip = attempt(fails, req, 10, 15, 'Zu viele Versuche. Bitte in 15 Minuten noch einmal.');
       const u = await db.checkLogin(String(b.name || '').trim(), String(b.password || '').slice(0, 500));
       if (!u) throw new HttpError(401, 'Name oder Passwort stimmt nicht.');
       fails.delete(ip);
       setCookie(res, db.newSession(u.id), SESSION_MS);
       return json(res, { user: u });
     }
+    if (path === '/api/register' && m === 'POST') {
+      if (!registration) throw new HttpError(403, 'Die Registrierung ist ausgeschaltet.');
+      const b = await body(req);
+      attempt(signups, req, 10, 60, 'Zu viele Versuche. Bitte in einer Stunde noch einmal.');
+      if (db.registeredSince(Date.now() - 24 * 3600e3) >= REGISTER_PER_DAY) throw new HttpError(429, 'Heute gibt es keine neuen Konten mehr. Bitte morgen noch einmal.');
+      // Die Rolle steht fest, egal was der Aufruf mitschickt
+      const u = db.findUser(await db.addUser(b.name, b.password, 'user', true));
+      setCookie(res, db.newSession(u.id), SESSION_MS);
+      return json(res, { user: { id: u.id, name: u.name, role: u.role } }, 201);
+    }
     const s = token ? db.session(token) : null;
     if (s?.renew) setCookie(res, token, SESSION_MS);
     const user = s && { id: s.id, name: s.name, role: s.role };
-    if (path === '/api/me' && m === 'GET') return json(res, { user, build, ...(user?.role === 'admin' && backupError() && { backupError: backupError() }) });
+    if (path === '/api/me' && m === 'GET') return json(res, { user, build, registration, ...(user?.role === 'admin' && backupError() && { backupError: backupError() }) });
     if (path === '/api/logout' && m === 'POST') { if (token) db.endSession(token); setCookie(res, '', 0); return json(res, {}); }
 
     if (path === '/api/users' || path.startsWith('/api/users/')) return users(req, res, path, user, token);
@@ -229,7 +245,7 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
   }
   if (!db.users().some(u => u.role === 'admin')) console.warn('Es gibt noch keinen Admin. ADMIN_USER und ADMIN_PASSWORD setzen und neu starten.');
   let backupError = '';
-  const server = createPortal({ games, store, db, backupError: () => backupError }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
+  const server = createPortal({ games, store, db, registration: REGISTRATION, backupError: () => backupError }).listen(PORT, () => console.log(`Spieleportal läuft auf Port ${PORT}`));
   const pull = () => store.pullAll().finally(() => setTimeout(pull, PULL_MINUTES * 60e3).unref());
   pull();
   const backup = () => { 

@@ -32,6 +32,19 @@
     <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
     <p class="err" role="alert" hidden></p>
     <div class="row"><button type="button" class="quiet" data-close>Abbrechen</button><button type="submit" class="main">Anmelden</button></div>
+    <p class="switch" hidden>Noch kein Konto? <button type="button" class="link">Konto erstellen</button></p>
+  </form>
+</dialog>
+<dialog id="register" aria-labelledby="register-t">
+  <form method="post">
+    <h2 id="register-t">Konto erstellen</h2>
+    <p>Merk dir dein Passwort gut. Vergisst du es, kann es nur ein Admin zurücksetzen.</p>
+    <label>Name<input name="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
+    <label>Passwort, mindestens 8 Zeichen<input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+    <label>Passwort wiederholen<input name="repeat" type="password" autocomplete="new-password" required></label>
+    <p class="err" role="alert" hidden></p>
+    <div class="row"><button type="button" class="quiet" data-close>Abbrechen</button><button type="submit" class="main">Konto erstellen</button></div>
+    <p class="switch">Schon ein Konto? <button type="button" class="link">Anmelden</button></p>
   </form>
 </dialog>
 
