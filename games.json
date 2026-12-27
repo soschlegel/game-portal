@@ -18,5 +18,15 @@
     "entry": "index.html",
     "saveKeys": ["drachenhain_save_v1"],
     "lockKeys": ["drachenhain_save_v1_lock"]
+  },
+  {
+    "id": "pixelmuseum",
+    "title": "Pixelmuseum",
+    "text": "Räum berühmte Gemälde Pixel für Pixel ab und entdecke ihre Geschichten.",
+    "cover": "/covers/pixelmuseum.webp",
+    "repo": "https://github.com/Dschuleiya/Pixelmuseum",
+    "entry": "index.html",
+    "saveKeys": ["kruemel1"],
+    "lockKeys": []
   }
 ]
