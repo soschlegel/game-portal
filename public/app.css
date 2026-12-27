@@ -6,7 +6,7 @@ header,main,#note{max-width:980px;margin-inline:auto}
 header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
 h1{font:600 clamp(28px,6vw,40px)/1.1 Georgia,"Times New Roman",serif;margin:0}
 h2{font:600 24px/1.2 Georgia,"Times New Roman",serif;margin:0 0 6px}
-#account{display:flex;align-items:center;gap:10px;color:var(--soft)}
+#account{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:var(--soft)}
 button,.play{font:600 16px/1.2 system-ui,sans-serif;min-height:44px;padding:10px 18px;border-radius:12px;border:1px solid transparent;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}
 .main,.play{background:var(--accent);color:var(--on-accent)}
 .link{background:none;border:0;padding:10px 4px;color:var(--accent);text-decoration:underline}
@@ -35,7 +35,7 @@ dialog::backdrop{background:#000a}
 dialog p{margin:0 0 14px;color:var(--soft)}
 dialog .row{justify-content:flex-end;margin-top:16px}
 label{display:block;margin-bottom:12px;font-weight:600;font-size:15px}
-input,select{display:block;width:100%;margin-top:4px;font:400 17px/1.3 system-ui,sans-serif;padding:11px 12px;border-radius:10px;border:1px solid #ffffff55;background:#0b1512;color:var(--text)}
+input,select,textarea{display:block;width:100%;margin-top:4px;font:400 17px/1.3 system-ui,sans-serif;padding:11px 12px;border-radius:10px;border:1px solid #ffffff55;background:#0b1512;color:var(--text)}
 h3{font:600 18px/1.3 system-ui,sans-serif;margin:0 0 10px}
 dialog ul+form,form+form{border-top:1px solid var(--line);margin-top:8px;padding-top:16px}
 #secret{background:#0b1512;border:1px solid var(--accent);border-radius:12px;padding:12px 14px;color:var(--text);overflow-wrap:anywhere}
@@ -45,3 +45,19 @@ dialog .err{color:var(--bad)}
 ul{list-style:none;margin:0;padding:0;max-height:50dvh;overflow:auto}
 li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
 li small{display:block;color:var(--soft);font-size:14px}
+textarea{resize:vertical}
+label small{display:block;margin-top:4px;color:var(--soft);font-weight:400;font-size:14px}
+#manage,#game,#users{width:min(560px,calc(100vw - 32px))}
+#users li select{width:auto;margin:0;padding:9px 10px;font-size:16px;min-height:44px}
+#users li{flex-wrap:wrap}
+#users li>div:first-child{flex:1 1 130px}
+#users .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.done,.hint{background:#0b1512;border:1px solid var(--accent);border-radius:12px;padding:12px 14px;color:var(--text)}
+.danger{color:var(--bad)}
+li .bad{color:var(--bad)}
+.row.first{justify-content:flex-start;margin:0 0 16px}
+.row .left{margin-right:auto}
+#cover-view{display:block;width:100%;max-width:240px;aspect-ratio:16/10;object-fit:cover;border-radius:10px;margin:-2px 0 14px}
+summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:15px}
+input:disabled{opacity:.6}
+@media(max-width:480px){#users .acts{gap:6px}#users .acts button{padding-inline:9px;font-size:15px}#users li select{padding-inline:6px 2px;font-size:15px}}

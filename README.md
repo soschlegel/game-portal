@@ -41,19 +41,35 @@ Startseite und Spiele werden beim ersten Öffnen mit Internet für offline gelad
 | Rolle | Darf |
 | --- | --- |
 | User | spielen, eigene Stände speichern und zurückholen |
-| Admin | dasselbe, dazu Konten anlegen und Passwörter zurücksetzen |
+| Contributor | dasselbe, dazu Spiele eintragen, ändern und entfernen |
+| Admin | dasselbe, dazu Konten anlegen und löschen, Rollen ändern und Passwörter zurücksetzen |
 
 Spieler können sich auf der Startseite unter *Anmelden → Konto erstellen* mit Name und Passwort selbst registrieren und sind danach sofort angemeldet. Solche Konten sind immer User und in der Benutzerliste als „selbst registriert“ gekennzeichnet. Je Internetanschluss sind 10 Versuche möglich, danach ist eine Stunde Pause. Insgesamt entstehen so höchstens 30 Konten in 24 Stunden.
 
 Mit `REGISTRATION=off` in den Stack-Variablen verschwindet „Konto erstellen“, dann legt nur noch ein Admin Konten an. Steht in `ADMIN_USER` ein Name, den jemand selbst registriert hat, wird das Konto aus Sicherheitsgründen nicht zum Admin. Das geht dann nur mit `node src/cli.js user role`.
 
-Admins finden auf der Startseite oben den Knopf „Benutzer“. Nach dem Zurücksetzen muss sich die Person auf ihren Geräten neu anmelden, ihre Stände bleiben. Admins sehen im Portal keine fremden Spielstände.
+**Contributor nur an Leute vergeben, denen du vertraust.** Der Code eines Spiels läuft unter derselben Adresse wie das Portal und könnte dort alles tun, was die Person darf, die es gerade spielt, bei einem Admin also auch Konten verwalten.
+
+Admins finden auf der Startseite oben den Knopf „Benutzer“. Die eigene Rolle kann nur ein anderer Admin ändern. Das Konto aus `ADMIN_USER` wird bei jedem Start wieder Admin. Nach dem Zurücksetzen muss sich die Person auf ihren Geräten neu anmelden, ihre Stände bleiben. Admins sehen im Portal keine fremden Spielstände.
+
+*Löschen* entfernt ein Konto samt allen Spielständen auf dem Server, zurück geht es nur über eine Datensicherung. Das eigene Konto kann nur ein anderer Admin löschen. Das Konto aus `ADMIN_USER` wird beim nächsten Start neu und leer angelegt, solange die Variablen gesetzt sind.
 
 ## Verwalten
 
 In Portainer unter *Containers → games-portal-1 → Console* mit `/bin/sh` verbinden. `node src/cli.js` zeigt alle Befehle: Konten anlegen und löschen, Rolle ändern, Passwort zurücksetzen (auch für ausgesperrte Admins), Spiele sofort abholen, auf eine ältere Spielversion zurückgehen.
 
 ## Neues Spiel aufnehmen
+
+Contributor und Admins klicken auf der Startseite auf *Spiele verwalten → Neues Spiel*, tragen die GitHub-Adresse ein und wählen *Prüfen und ausfüllen*. Das Portal holt das Repo, prüft die Startdatei und schlägt Titel und Schlüssel vor. Nach dem Speichern ist das Spiel sofort da, ohne neues Image.
+
+- Das Repo muss öffentlich auf GitHub liegen.
+- Die Einträge und Titelbilder stehen in der Datenbank, überstehen also Updates und sind in der Datensicherung enthalten.
+- Beim Entfernen bleiben die Spielstände. Mit derselben Adresse neu eingetragen, sind sie wieder da.
+- Gibt es schon Spielstände, lassen sich Schlüssel nur noch ergänzen.
+
+### Über games.json
+
+Die Spiele aus `games.json` sind fest eingebaut und in der Oberfläche nur zu sehen. Steht ein Spiel an beiden Stellen, gilt `games.json`.
 
 In `games.json` einen Eintrag ergänzen und auf `main` pushen. Nach dem Build übernimmt Portainer den neuen Stand, von selbst oder über *Re-pull image*.
 

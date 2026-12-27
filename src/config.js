@@ -1,5 +1,6 @@
 import { chownSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkGame } from './catalog.js';
 
 export const ROOT = new URL('..', import.meta.url).pathname;
 export const DATA = process.env.DATA_DIR || join(ROOT, 'data');
@@ -20,24 +21,10 @@ export function dropRoot() {
   process.setgroups([1000]); process.setgid(1000); process.setuid(1000);
 }
 
-const RESERVED = new Set(['api', 'covers', 'icons', 'screenshots']);
-
 export function loadGames(file = process.env.GAMES_FILE || join(ROOT, 'games.json')) {
-  const games = JSON.parse(readFileSync(file, 'utf8'));
-  const ids = new Set(), keys = new Set();
-  for (const g of games) {
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(g.id || '') || RESERVED.has(g.id) || ids.has(g.id))
-      throw new Error(`games.json: ungültige oder doppelte id "${g.id}"`);
-    ids.add(g.id);
-    if (!g.title || !g.repo) throw new Error(`games.json: ${g.id} braucht title und repo`);
-    if (!Array.isArray(g.saveKeys) || !g.saveKeys.length) throw new Error(`games.json: ${g.id} braucht saveKeys`);
-    // Alle Spiele teilen sich einen localStorage: gleiche Schlüssel würden sich überschreiben.
-    for (const k of g.saveKeys) {
-      if (keys.has(k)) throw new Error(`games.json: Speicher-Schlüssel "${k}" ist doppelt vergeben`);
-      keys.add(k);
-    }
-    g.entry ||= 'index.html';
-    g.lockKeys ||= [];
+  const games = [];
+  for (const g of JSON.parse(readFileSync(file, 'utf8'))) {
+    try { games.push(checkGame(g, games)); } catch (e) { throw new Error(`games.json: ${e.message}`); }
   }
   return games;
 }

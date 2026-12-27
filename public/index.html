@@ -57,6 +57,7 @@
 </dialog>
 <dialog id="users" aria-labelledby="users-t">
   <h2 id="users-t">Benutzer</h2>
+  <p>Contributor dürfen Spiele eintragen. Der Code dieser Spiele läuft auf dieser Seite, gib die Rolle also nur Leuten, denen du vertraust.</p>
   <p id="secret" role="status" hidden></p>
   <ul></ul>
   <form id="pass" hidden>
@@ -68,11 +69,40 @@
     <h3>Neues Konto</h3>
     <label>Name<input name="name" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" required></label>
     <label>Passwort<input name="password" type="text" minlength="8" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Leer lassen für ein zufälliges"></label>
-    <label>Rolle<select name="role"><option value="user">User: spielen</option><option value="admin">Admin: auch Benutzer verwalten</option></select></label>
+    <label>Rolle<select name="role"><option value="user">User: spielen</option><option value="contributor">Contributor: auch Spiele eintragen</option><option value="admin">Admin: auch Benutzer verwalten</option></select></label>
     <div class="row"><button type="submit" class="main">Anlegen</button></div>
   </form>
   <p class="err" role="alert" hidden></p>
   <div class="row"><button type="button" class="quiet" data-close>Schließen</button></div>
+</dialog>
+<dialog id="manage" aria-labelledby="manage-t">
+  <h2 id="manage-t">Spiele verwalten</h2>
+  <p class="done" role="status" hidden></p>
+  <ul></ul>
+  <p class="err" role="alert" hidden></p>
+  <div class="row"><button type="button" class="quiet" data-close>Schließen</button><button type="button" class="main" id="new-game">Neues Spiel</button></div>
+</dialog>
+<dialog id="game" aria-labelledby="game-t">
+  <form>
+    <h2 id="game-t"></h2>
+    <label>GitHub-Adresse des Spiels<input name="repo" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://github.com/name/spiel" required></label>
+    <div class="row first"><button type="button" class="quiet" id="check">Prüfen und ausfüllen</button></div>
+    <p class="hint" role="status" hidden></p>
+    <div id="game-rest">
+      <label>Titel<input name="title" autocomplete="off" maxlength="60" required></label>
+      <label>Beschreibung<textarea name="text" rows="2" maxlength="200"></textarea></label>
+      <label>Adresse im Portal<input name="id" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" pattern="[a-z0-9][a-z0-9\-]*" title="Kleine Buchstaben ohne Umlaute, Ziffern und Bindestrich" required><small></small></label>
+      <label>Titelbild<input name="cover" type="file" accept="image/*"><small>Querformat, wird auf 1280 × 800 zugeschnitten.</small></label>
+      <img id="cover-view" alt="Vorschau des Titelbilds" hidden>
+      <label>Schlüssel für den Spielstand<textarea name="saveKeys" rows="2" autocapitalize="none" spellcheck="false" required></textarea><small>Unter diesen Namen speichert das Spiel im Browser (localStorage). Einer je Zeile, der wichtigste zuerst.</small></label>
+      <details><summary>Weitere Angaben</summary>
+        <label>Startdatei<input name="entry" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="index.html"></label>
+        <label>Schlüssel einer Tab-Sperre<textarea name="lockKeys" rows="1" autocapitalize="none" spellcheck="false"></textarea><small>Nur wenn das Spiel verhindert, dass es zweimal offen ist.</small></label>
+      </details>
+    </div>
+    <p class="err" role="alert" hidden></p>
+    <div class="row"><button type="button" class="quiet left" id="remove-game">Entfernen</button><button type="button" class="quiet" data-close>Abbrechen</button><button type="submit" class="main">Speichern</button></div>
+  </form>
 </dialog>
 <dialog id="ios" aria-labelledby="ios-t">
   <h2 id="ios-t">Auf iPhone und iPad installieren</h2>

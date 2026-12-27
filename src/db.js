@@ -58,6 +58,10 @@ export function openDb(dir) {
       id INTEGER PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       game TEXT NOT NULL, rev INTEGER, data TEXT NOT NULL, device TEXT NOT NULL, t INTEGER NOT NULL, token TEXT NOT NULL DEFAULT '');
     CREATE UNIQUE INDEX IF NOT EXISTS saves_rev ON saves(user, game, rev);
+    -- Über die Oberfläche eingetragene Spiele; def hat dieselben Felder wie ein Eintrag in games.json
+    CREATE TABLE IF NOT EXISTS games(
+      id TEXT PRIMARY KEY, def TEXT NOT NULL, by TEXT NOT NULL, created INTEGER NOT NULL,
+      cover BLOB, cover_type TEXT, cover_t INTEGER);
   `);
   // Datenbanken aus der Zeit vor den Rollen und vor der Selbstregistrierung (self = selbst registriert)
   const cols = db.prepare('PRAGMA table_info(users)').all().map(c => c.name);
@@ -100,7 +104,10 @@ export function openDb(dir) {
       name = checkName(name); checkPassword(password); checkRole(role);
       const pass = await hash(password);
       if (db.prepare('SELECT 1 FROM users WHERE name=?').get(name)) throw new InputError(`"${name}" gibt es schon.`);
-      db.prepare('INSERT INTO users(name,pass,created,role,self) VALUES(?,?,?,?,?)').run(name, pass, Date.now(), role, self ? 1 : 0);
+      // Nummern gelöschter Konten nie neu vergeben: auf Geräten liegen noch deren Stände unter dieser Nummer
+      const last = Number(db.prepare("SELECT value FROM info WHERE key='last_user'").get()?.value || 0);
+      const id = Math.max(last, db.prepare('SELECT max(id) AS n FROM users').get().n || 0) + 1;
+      db.prepare('INSERT INTO users(id,name,pass,created,role,self) VALUES(?,?,?,?,?,?)').run(id, name, pass, Date.now(), role, self ? 1 : 0);
       return name;
     },
     // Meldet alle Geräte dieser Person ab, außer dem, auf dem gerade geändert wird
@@ -124,7 +131,13 @@ export function openDb(dir) {
       if (u.role !== 'admin') { this.setRole(u.id, 'admin'); return 'zum Admin gemacht'; }
       return null;
     },
-    removeUser: name => db.prepare('DELETE FROM users WHERE name=?').run(name).changes > 0,
+    // Löscht auch Anmeldungen und Spielstände dieser Person
+    removeUser: name => tx(() => {
+      const u = db.prepare('SELECT id FROM users WHERE name=?').get(name);
+      if (!u) return false;
+      db.prepare("INSERT INTO info VALUES('last_user',?) ON CONFLICT(key) DO UPDATE SET value=max(CAST(value AS INTEGER),CAST(excluded.value AS INTEGER))").run(String(u.id));
+      return db.prepare('DELETE FROM users WHERE id=?').run(u.id).changes > 0;
+    }),
     users: () => db.prepare('SELECT id,name,role,created,self FROM users ORDER BY name').all(),
     async checkLogin(name, password) {
       const u = db.prepare('SELECT * FROM users WHERE name=?').get(name);
@@ -146,6 +159,18 @@ export function openDb(dir) {
       return { id: s.id, name: s.name, role: s.role, renew };
     },
     endSession: token => db.prepare('DELETE FROM sessions WHERE token=?').run(sha(token)),
+
+    games: () => db.prepare('SELECT id,def,by,cover_t FROM games ORDER BY created,id').all()
+      .map(r => ({ ...JSON.parse(r.def), id: r.id, by: r.by, cover: r.cover_t ? `/covers/spiel/${r.id}/${r.cover_t}` : '' })),
+    // Ohne neues Titelbild bleibt das bisherige; "by" ist, wer das Spiel zuerst eingetragen hat
+    saveGame({ id, ...def }, cover, by) {
+      const now = Date.now();
+      db.prepare('INSERT INTO games(id,def,by,created) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET def=excluded.def').run(id, JSON.stringify(def), by, now);
+      if (cover) db.prepare('UPDATE games SET cover=?,cover_type=?,cover_t=max(?,coalesce(cover_t,0)+1) WHERE id=?').run(cover.data, cover.type, now, id);
+    },
+    removeGame: id => db.prepare('DELETE FROM games WHERE id=?').run(id).changes > 0,
+    gameCover: (id, t) => db.prepare('SELECT cover,cover_type AS type FROM games WHERE id=? AND cover_t=?').get(id, t) || null,
+    hasSaves: game => !!db.prepare('SELECT 1 FROM saves WHERE game=? LIMIT 1').get(game),
 
     head: (user, game) => q.head.get(user, game) || null,
     history: (user, game) => q.list.all(user, game),
@@ -194,7 +219,7 @@ function checkName(n) {
 function checkPassword(p) {
   if (typeof p !== 'string' || p.length < 8 || p.length > 500) throw new InputError('Das Passwort braucht mindestens 8 Zeichen.');
 }
-function checkRole(r) { if (r !== 'admin' && r !== 'user') throw new InputError('Die Rolle muss admin oder user sein.'); }
+function checkRole(r) { if (!['admin', 'contributor', 'user'].includes(r)) throw new InputError('Die Rolle muss admin, contributor oder user sein.'); }
 
 async function hash(password) {
   const salt = randomBytes(16);
